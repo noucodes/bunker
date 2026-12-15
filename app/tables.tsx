@@ -391,7 +391,7 @@ const COLOR_NAME: Record<string, string> = { r: "red", y: "yellow", g: "green", 
 const WILD_NAME: Record<string, string> = { W: "wild", W4: "wild draw four", WR4: "wild reverse draw four", W6: "wild draw six", W10: "wild draw ten", WC: "colour roulette" };
 const VAL_NAME: Record<string, string> = { S: "skip", R: "reverse", "+": "draw two", "+2": "draw two", "+4": "draw four", A: "skip everyone", D: "discard all" };
 /* Flat, minimal cards: solid colour, thin inner frame, big centre mark and a small corner index. */
-const FACE: Record<string, string> = { S: "⊘", R: "⇄", "+": "+2", A: "»", D: "≡", W: "", W4: "+4", WR4: "⇄+4", W6: "+6", W10: "+10", WC: "?" };
+const FACE: Record<string, string> = { S: "⊘", R: "⇄", "+": "+2", A: "»", D: "ALL", W: "", W4: "+4", WR4: "⇄+4", W6: "+6", W10: "+10", WC: "?" };
 const face = (c: string) => FACE[cardVal(c)] ?? cardVal(c);
 const WILD_RING = "conic-gradient(#e5544a 0 25%, #f0b93c 0 50%, #45a66a 0 75%, #4a86d8 0)";
 function Card({ c, onClick, disabled, small, className = "", style }: { c: string; onClick?: () => void; disabled?: boolean; small?: boolean; className?: string; style?: React.CSSProperties }) {
