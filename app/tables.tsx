@@ -76,6 +76,9 @@ export function Leaderboard({ open, onClose, me, users }: { open: boolean; onClo
   );
 }
 
+/** A draw stack is on you: you can't walk out of it (mirrors the server rule in lib/db.ts). */
+const stuck = (t: TableView, s: S | null | undefined, seat: number) => !!s && !s.over && s.turn === seat && Number(s.pending) > 0 && ["cards", "mercy"].includes(t.game);
+
 export function GameDialog({ game, onClose, onSwitch, tables, me, users, call, chat, bubbles }: { game: string | null; onClose: () => void; onSwitch?: (game: string) => void; tables: TableView[]; me: string; users: Record<string, U>; call: Call; chat?: React.ReactNode; bubbles?: Record<string, string> }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -173,7 +176,7 @@ export function GameDialog({ game, onClose, onSwitch, tables, me, users, call, c
                 <Board game={game} s={s} seat={seat} t={t} name={name} users={users} bubbles={bubbles} move={(m) => act({ op: "move", id: t.id, move: m })} />
                 <div className="flex justify-end gap-2">
                   {s.over && <button onClick={() => act({ op: "rematch", id: t.id })} className={btn}>Rematch</button>}
-                  <button onClick={() => act({ op: "leave", id: t.id })} className={ghost}>{s.over ? "Leave table" : t.players.length === 2 ? "Give up" : def.drop ? "Leave game" : "Leave (ends the game)"}</button>
+                  <button onClick={() => act({ op: "leave", id: t.id })} disabled={stuck(t, s, seat)} title={stuck(t, s, seat) ? "Take the stack first" : undefined} className={ghost}>{stuck(t, s, seat) ? `Take the +${s!.pending} first` : s.over ? "Leave table" : t.players.length === 2 ? "Give up" : def.drop ? "Leave game" : "Leave (ends the game)"}</button>
                 </div>
               </>
             )}
@@ -398,7 +401,7 @@ function Card({ c, onClick, disabled, small, className = "", style }: { c: strin
       onClick={onClick}
       disabled={disabled}
       aria-label={wild ? WILD_NAME[c] : `${COLOR_NAME[c[0]]} ${VAL_NAME[cardVal(c)] ?? cardVal(c)}`}
-      className={`relative grid shrink-0 place-items-center overflow-hidden rounded-[10px] font-semibold text-white shadow-[0_4px_12px_rgba(0,0,0,.35)] transition-transform duration-150 disabled:cursor-default ${small ? "h-[60px] w-[42px]" : "h-20 w-14"} ${className}`}
+      className={`${className.includes("absolute") ? "" : "relative"} grid shrink-0 place-items-center overflow-hidden rounded-[10px] font-semibold text-white shadow-[0_4px_12px_rgba(0,0,0,.35)] transition-transform duration-150 disabled:cursor-default ${small ? "h-[60px] w-[42px]" : "h-20 w-14"} ${className}`}
       style={{ background: dark ? "#5b1622" : wild ? "#232136" : CARD_BG[c[0]], ...style }}
     >
       <span className="absolute inset-[3px] rounded-[7px] border border-white/25" />

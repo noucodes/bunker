@@ -202,6 +202,14 @@ const t1 = tv();
 assert.equal(t1.state.turn, 1 - late, "timed-out turn passes on");
 assert.equal(t1.state.counts[late], 8, "timed-out player drew one");
 assert.equal(t1.left, 30, "clock restarts for the next player");
+// a draw stack on you: you can't leave until you take it
+const live = (globalThis as any).bunkerTables.list.find((t: any) => t.id === tid);
+const onMe = live.state.turn, stuckTok = [a, b][onMe].token;
+live.state.pending = 4;
+assert.throws(() => db.table(stuckTok, { op: "leave", id: tid }), /Take the stack/);
+db.table(stuckTok, { op: "move", id: tid, move: { op: "draw" } });
+assert.equal(live.state.pending, 0);
+db.table(stuckTok, { op: "leave", id: tid }); // stack taken: free to go
 Date.now = realNow;
 
 fs.rmSync(dir, { recursive: true });

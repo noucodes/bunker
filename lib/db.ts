@@ -409,6 +409,10 @@ export function table(token: unknown, input: Record<string, unknown>) {
         if (!t.players.length) tableStore.list = tableStore.list.filter((x) => x !== t);
         return;
       }
+      {
+        const st = t.state as Base & { turn: number; pending?: number };
+        if (!st.over && TIMED.has(t.game) && st.turn === seat && (st.pending ?? 0) > 0) throw new Error("Take the stack first");
+      }
       t.gone.push(u.id);
       if (!t.state.over && def.drop && t.players.length - t.gone.length >= 1 && t.players.length > 2) {
         // games that can carry on (card games): the leaver drops out, everyone else keeps playing
