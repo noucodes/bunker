@@ -1,0 +1,658 @@
+"use client";
+
+// Game room: one dialog per game. Lobby (open a table / join) -> waiting room (host starts) -> the board.
+import { useEffect, useRef, useState } from "react";
+import { Chess, type Square } from "chess.js";
+import { cardVal, damaLegal, GAMES, isKing, JUMPS, MERCY_OUT, mercyPlayable, playable, side, type DamaS, type ImpS, type SnakeS, type TTT } from "@/lib/games";
+
+type U = { id: string; name: string; wins?: number; won?: Record<string, number> };
+type Call = (body: Record<string, unknown>) => Promise<unknown>;
+type S = { turn: number; over: boolean; winners: number[] } & Record<string, unknown>;
+export type TableView = { id: number; game: string; host: string; players: string[]; gone: string[]; started: boolean; state: S | null };
+
+export const SEAT_COLORS = ["#e0564c", "#5b9bd5", "#e5c04a", "#5ec46a", "#dc77a2", "#b07be0", "#e69545", "#4fc1c1", "#a0a0a0", "#ffffff", "#8fd14f", "#f08080"];
+const btn = "rounded-lg bg-cream px-4 py-2 text-sm font-semibold text-ink hover:bg-white disabled:opacity-40";
+const ghost = "rounded-lg border-[1.5px] border-line px-4 py-2 text-sm hover:border-cream/60 disabled:opacity-40";
+
+/** The table this member sits at for a game (running or just finished), if any. */
+export const myTable = (tables: TableView[], me: string, game?: string) =>
+  tables.filter((t) => (!game || t.game === game) && t.players.includes(me) && !t.gone.includes(me)).sort((a, b) => Number(done(a, me)) - Number(done(b, me)))[0];
+/** Over, or I'm knocked out: a table I'm only watching, so a live one wins. */
+const done = (t: TableView, me: string) => !!t.state?.over || !!(t.state?.out as boolean[] | undefined)?.[t.players.indexOf(me)];
+/** Waiting on me? (my turn, or an imposter vote I haven't cast) */
+export function needsMe(t: TableView, me: string) {
+  const s = t.state, seat = t.players.indexOf(me);
+  if (!s || s.over || seat < 0 || t.gone.includes(me)) return false;
+  return s.turn === seat || (s.turn === -1 && (s.votes as (number | null)[])?.[seat] === null);
+}
+
+/** Leaderboard on the game room wall: top 5 per game, Connect Four (arcade, `wins`) included. */
+export function Leaderboard({ open, onClose, me, users }: { open: boolean; onClose: () => void; me: string; users: Record<string, U> }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    if (open && !ref.current?.open) ref.current?.showModal();
+    if (!open) ref.current?.close();
+  }, [open]);
+  const all = Object.values(users);
+  const wins = (u: U, g: string) => (g === "c4" ? u.wins ?? 0 : u.won?.[g] ?? 0);
+  const boards = [...Object.entries(GAMES).map(([id, d]) => ({ id, title: `${d.emoji} ${d.name}` })), { id: "c4", title: "🕹️ Connect Four" }];
+  return (
+    <dialog
+      ref={ref}
+      onClose={onClose}
+      onClick={(e) => e.target === ref.current && ref.current.close()}
+      className="m-auto max-h-[calc(100dvh-2rem)] w-[min(40rem,calc(100%-2rem))] overflow-y-auto rounded-2xl border-[1.5px] border-line bg-panel p-0 text-cream"
+    >
+      <div className="flex items-center justify-between border-b-[1.5px] border-line px-5 py-3">
+        <h2 className="font-semibold">🏆 Leaderboard</h2>
+        <button onClick={() => ref.current?.close()} aria-label="Close" className="text-cream/60 hover:text-cream">✕</button>
+      </div>
+      <div className="grid gap-4 p-5 sm:grid-cols-2">
+        {boards.map((b) => {
+          const top = all.filter((u) => wins(u, b.id) > 0).sort((x, y) => wins(y, b.id) - wins(x, b.id)).slice(0, 5);
+          return (
+            <section key={b.id} className="rounded-xl border-[1.5px] border-line p-3">
+              <h3 className="mb-1.5 text-sm font-semibold">{b.title}</h3>
+              {top.length ? (
+                <ol className="space-y-0.5 text-sm">
+                  {top.map((u, i) => (
+                    <li key={u.id} className="flex justify-between">
+                      <span><span className="font-mono text-cream/45">{i + 1}.</span> {u.id === me ? "You" : u.name}</span>
+                      <span className="font-mono">{wins(u, b.id)}</span>
+                    </li>
+                  ))}
+                </ol>
+              ) : (
+                <p className="text-sm text-cream/45">No wins yet.</p>
+              )}
+            </section>
+          );
+        })}
+      </div>
+    </dialog>
+  );
+}
+
+export function GameDialog({ game, onClose, onSwitch, tables, me, users, call, chat }: { game: string | null; onClose: () => void; onSwitch?: (game: string) => void; tables: TableView[]; me: string; users: Record<string, U>; call: Call; chat?: React.ReactNode }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    if (game && !ref.current?.open) ref.current?.showModal();
+    if (!game) ref.current?.close();
+  }, [game]);
+  const def = game ? GAMES[game] : null;
+  const act = (body: Record<string, unknown>) => call({ action: "table", ...body }).catch(() => {});
+  const name = (id?: string) => (id === me ? "You" : (id && users[id]?.name) || "someone");
+  const t = game ? myTable(tables, me, game) : undefined;
+  const open = tables.filter((x) => x.game === game && !x.started && !x.players.includes(me));
+  const running = tables.filter((x) => x.game === game && x.started && !x.state?.over).length;
+  const best = game ? Object.values(users).filter((u) => u.won?.[game]).sort((a, b) => b.won![game] - a.won![game]).slice(0, 5) : [];
+  const s = t?.state;
+  const seat = t ? t.players.indexOf(me) : -1;
+
+  let status = "";
+  if (t && s) {
+    if (s.over) status = s.winners.length === 0 ? "It's a draw." : s.winners.includes(seat) ? "You win! 🏆" : `${s.winners.map((i) => name(t.players[i])).join(", ")} won.`;
+    else if (s.turn === -1) status = needsMe(t, me) ? "Your vote" : "Waiting for votes…";
+    else status = s.turn === seat ? "Your turn" : `${name(t.players[s.turn])}'s turn`;
+  }
+
+  return (
+    <dialog
+      ref={ref}
+      onClose={onClose}
+      onClick={(e) => e.target === ref.current && ref.current.close()}
+      className={`m-auto max-h-[calc(100dvh-2rem)] ${game === "mercy" ? "w-[min(66rem,calc(100%-2rem))]" : "w-[min(56rem,calc(100%-2rem))]"} overflow-y-auto rounded-2xl border-[1.5px] border-line bg-panel p-0 text-cream`}
+    >
+      {def && game && (
+        <>
+          <div className="flex items-center justify-between border-b-[1.5px] border-line px-5 py-3">
+            <h2 className="font-semibold">{def.emoji} {def.name}</h2>
+            {onSwitch && (game === "cards" || game === "mercy") && (
+              <div className="ml-auto mr-3 flex rounded-lg border-[1.5px] border-line p-0.5 text-xs" role="group" aria-label="Card game mode">
+                {(["cards", "mercy"] as const).map((g) => (
+                  <button key={g} onClick={() => onSwitch(g)} aria-pressed={game === g} className={`rounded-md px-2.5 py-1 ${game === g ? "bg-cream font-semibold text-ink" : "text-cream/60 hover:text-cream"}`}>
+                    {GAMES[g].emoji} {g === "cards" ? "Classic" : "No Mercy"}
+                  </button>
+                ))}
+              </div>
+            )}
+            <button onClick={() => ref.current?.close()} aria-label="Close" className="text-xl leading-none text-cream/60 hover:text-cream">×</button>
+          </div>
+          {/* chat (and for No Mercy the how-to-play guide) sits beside the game, below it on narrow screens */}
+          <div className="grid items-start gap-5 p-5 lg:grid-cols-[minmax(0,1fr)_20rem]">
+          <div className="min-w-0 space-y-4">
+            {!t ? (
+              <>
+                <p className="text-sm text-cream/60">{def.blurb} {def.min === def.max ? `${def.min} players.` : `${def.min}–${def.max} players.`}</p>
+                <button onClick={() => act({ op: "create", game })} className={`${btn} w-full`}>Open a table</button>
+                <div>
+                  <h3 className="mb-1.5 font-mono text-[11px] tracking-widest text-cream/45 uppercase">Tables waiting for players</h3>
+                  {open.length === 0 && <p className="text-sm text-cream/45">None yet. Open one and it&apos;s announced in chat.</p>}
+                  {open.map((x) => (
+                    <div key={x.id} className="flex items-center justify-between py-1 text-sm">
+                      <span>{name(x.host)}&apos;s table <span className="text-cream/45">· {x.players.length}/{def.max}</span></span>
+                      <button onClick={() => act({ op: "join", id: x.id })} disabled={x.players.length >= def.max} className={`${ghost} py-1`}>Join</button>
+                    </div>
+                  ))}
+                  {running > 0 && <p className="mt-1 text-xs text-cream/40">{running} game{running > 1 ? "s" : ""} being played right now.</p>}
+                </div>
+              </>
+            ) : !s ? (
+              <>
+                <h3 className="font-mono text-[11px] tracking-widest text-cream/45 uppercase">At the table · {t.players.length}/{def.max}</h3>
+                <ul className="space-y-1 text-sm">
+                  {t.players.map((id, i) => (
+                    <li key={id} className="flex items-center gap-2">
+                      <i className="size-3 rounded-full" style={{ background: SEAT_COLORS[i] }} /> {name(id)} {id === t.host && <span className="text-xs text-cream/45">host</span>}
+                    </li>
+                  ))}
+                </ul>
+                <p className="text-sm text-cream/55">
+                  {t.players.length < def.min ? `Waiting for ${def.min - t.players.length} more player${def.min - t.players.length > 1 ? "s" : ""}…` : t.host === me ? "Ready when you are." : `Waiting for ${name(t.host)} to start.`}
+                </p>
+                <div className="flex justify-end gap-2">
+                  <button onClick={() => act({ op: "leave", id: t.id })} className={ghost}>Leave</button>
+                  {t.host === me && <button onClick={() => act({ op: "start", id: t.id })} disabled={t.players.length < def.min} className={btn}>Start</button>}
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                  <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                    {t.players.map((id, i) => (
+                      <span key={id} className={`flex items-center gap-1.5 ${s.turn === i && !s.over ? "font-semibold" : "text-cream/60"} ${t.gone.includes(id) ? "line-through" : ""}`}>
+                        <i className="size-3 rounded-full" style={{ background: SEAT_COLORS[i] }} /> {name(id)}
+                      </span>
+                    ))}
+                  </span>
+                  <span role="status" className={`font-semibold ${needsMe(t, me) || (s.over && s.winners.includes(seat)) ? "text-cream" : "text-cream/60"}`}>{status}</span>
+                </div>
+                <Board game={game} s={s} seat={seat} t={t} name={name} move={(m) => act({ op: "move", id: t.id, move: m })} />
+                <div className="flex justify-end gap-2">
+                  {s.over && <button onClick={() => act({ op: "rematch", id: t.id })} className={btn}>Rematch</button>}
+                  <button onClick={() => act({ op: "leave", id: t.id })} className={ghost}>{s.over ? "Leave table" : t.players.length === 2 ? "Give up" : def.drop ? "Leave game" : "Leave (ends the game)"}</button>
+                </div>
+              </>
+            )}
+            {best.length > 0 && (
+              <div>
+                <h3 className="mb-1.5 font-mono text-[11px] tracking-widest text-cream/45 uppercase">Most wins</h3>
+                <ol className="space-y-0.5 text-sm">
+                  {best.map((u, i) => (
+                    <li key={u.id} className="flex justify-between">
+                      <span><span className="font-mono text-cream/45">{i + 1}.</span> {name(u.id)}</span>
+                      <span className="font-mono">{u.won![game]}</span>
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            )}
+          </div>
+          {/* fixed-height side column: chat fills it, the No Mercy guide takes at most ~35% and scrolls on its own */}
+          <div className="flex h-[min(38rem,calc(100dvh-9rem))] min-w-0 flex-col gap-4 lg:sticky lg:top-0">
+            {chat && <section aria-label="Chat" className="flex min-h-48 flex-1 flex-col overflow-hidden rounded-xl border-[1.5px] border-line">{chat}</section>}
+            {game === "mercy" && <MercyManual />}
+          </div>
+          </div>
+        </>
+      )}
+    </dialog>
+  );
+}
+
+type BoardProps = { game: string; s: S; seat: number; t: TableView; name: (id?: string) => string; move: (m: Record<string, unknown>) => void };
+function Board(p: BoardProps) {
+  switch (p.game) {
+    case "ttt": return <TttBoard {...p} />;
+    case "chess": return <ChessBoard {...p} />;
+    case "dama": return <DamaBoard {...p} />;
+    case "snakes": return <SnakesBoard {...p} />;
+    case "cards": return <CardsBoard {...p} />;
+    case "mercy": return <CardsBoard {...p} mercy />;
+    case "imposter": return <ImposterBoard {...p} />;
+  }
+  return null;
+}
+
+/* ---------- tic-tac-toe ---------- */
+
+function TttBoard({ s, seat, move }: BoardProps) {
+  const st = s as unknown as TTT;
+  const mine = !st.over && st.turn === seat;
+  return (
+    <div className="mx-auto grid w-60 grid-cols-3 gap-1.5">
+      {st.board.map((v, i) => (
+        <button key={i} disabled={!mine || !!v} onClick={() => move({ i })} aria-label={`Square ${i + 1}`} className="grid aspect-square place-items-center rounded-lg bg-ink text-4xl font-bold enabled:hover:bg-cream/10" style={{ color: SEAT_COLORS[v - 1] }}>
+          {v === 1 ? "✕" : v === 2 ? "○" : ""}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/* ---------- chess ---------- */
+
+const GLYPH: Record<string, string> = { k: "♚", q: "♛", r: "♜", b: "♝", n: "♞", p: "♟" };
+function ChessBoard({ s, seat, move }: BoardProps) {
+  const fen = s.fen as string;
+  const last = (s.last as string[]) ?? [];
+  const [sel, setSel] = useState<string | null>(null);
+  const c = new Chess(fen);
+  const color = seat === 1 ? "b" : "w";
+  const mine = !s.over && s.turn === seat;
+  const legal = sel ? c.moves({ square: sel as Square, verbose: true }) : [];
+  const targets = legal.map((m) => m.to as string);
+  // castling: clicking the rook works too (king side = h-file rook, queen side = a-file rook)
+  const castleVia = (sq: string) => legal.find((m) => m.to[1] === sq[1] && ((m.flags.includes("k") && sq[0] === "h") || (m.flags.includes("q") && sq[0] === "a")));
+  const rows = c.board(); // rank 8 first
+  const order = seat === 1 ? [...rows].reverse().map((r) => [...r].reverse()) : rows; // your pieces at the bottom
+  return (
+    <div className="mx-auto grid aspect-square w-full max-w-[22rem] grid-cols-8 overflow-hidden rounded-lg border-[1.5px] border-line">
+      {order.flat().map((cell, k) => {
+        const r = Math.floor(k / 8), f = k % 8;
+        const file = seat === 1 ? 7 - f : f, rank = seat === 1 ? r + 1 : 8 - r;
+        const name = "abcdefgh"[file] + rank;
+        const dark = (file + rank) % 2 === 1; // a1 is dark
+        const castle = castleVia(name);
+        const isTarget = targets.includes(name) || !!castle;
+        return (
+          <button
+            key={name}
+            aria-label={`${name}${cell ? ` ${cell.color === "w" ? "white" : "black"} ${cell.type}` : ""}`}
+            onClick={() => {
+              if (!mine) return;
+              if (sel && isTarget) return setSel(null), move({ from: sel, to: castle?.to ?? name });
+              setSel(cell?.color === color ? name : null);
+            }}
+            className="relative grid aspect-square place-items-center text-[min(7vw,2.1rem)] leading-none"
+            style={{ background: sel === name ? "#e5c04a" : last.includes(name) ? (dark ? "#a98a4f" : "#d9c38a") : dark ? "#8b6a48" : "#ead8b5" }}
+          >
+            {cell && <span style={{ color: cell.color === "w" ? "#fff" : "#1d1d24", textShadow: cell.color === "w" ? "0 0 2px #000, 0 0 1px #000" : "0 0 1px #fff8" }}>{GLYPH[cell.type]}</span>}
+            {isTarget && <span className={`absolute rounded-full bg-ink/40 ${cell ? "inset-1 border-4 border-ink/40 bg-transparent" : "size-3"}`} />}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/* ---------- dama ---------- */
+
+function DamaBoard({ s, seat, move }: BoardProps) {
+  const st = s as unknown as DamaS;
+  const [sel, setSel] = useState<number | null>(null);
+  const mine = !st.over && st.turn === seat;
+  const legal = mine ? damaLegal(st, seat) : {};
+  const from = st.chain >= 0 ? st.chain : sel;
+  const targets = from !== null && legal[from] ? legal[from].map((h) => h.to) : [];
+  const cells = Array.from({ length: 64 }, (_, k) => (seat === 1 ? 63 - k : k)); // your side at the bottom
+  return (
+    <>
+      <div className="mx-auto grid aspect-square w-full max-w-[22rem] grid-cols-8 overflow-hidden rounded-lg border-[1.5px] border-line">
+        {cells.map((i) => {
+          const p = st.board[i];
+          const dark = ((i >> 3) + (i & 7)) % 2 === 1;
+          const canMove = i in legal;
+          return (
+            <button
+              key={i}
+              disabled={!dark}
+              aria-label={`square ${i}`}
+              onClick={() => {
+                if (from !== null && targets.includes(i)) return setSel(null), move({ from, to: i });
+                setSel(canMove ? i : null);
+              }}
+              className="relative grid aspect-square place-items-center"
+              style={{ background: from === i ? "#e5c04a" : st.last?.includes(i) && dark ? "#4a4a5a" : dark ? "#2b2b33" : "#ead8b5" }}
+            >
+              {p > 0 && (
+                <span
+                  className={`grid size-[78%] place-items-center rounded-full border-2 text-sm font-bold ${canMove && st.chain < 0 ? "ring-2 ring-cream/40" : ""}`}
+                  style={{ background: side(p) === 0 ? SEAT_COLORS[0] : "#f1ece0", borderColor: side(p) === 0 ? "#8a2c25" : "#a09a8a", color: side(p) === 0 ? "#fff" : "#2b2b33" }}
+                >
+                  {isKing(p) ? "♛" : ""}
+                </span>
+              )}
+              {targets.includes(i) && <span className="absolute size-3 rounded-full bg-cream/60" />}
+            </button>
+          );
+        })}
+      </div>
+      {mine && Object.values(legal).some((h) => h[0]?.cap >= 0) && <p className="text-center text-xs text-cream/60">{st.chain >= 0 ? "Keep jumping with the same piece." : "You have to capture."}</p>}
+    </>
+  );
+}
+
+/* ---------- snakes & ladders ---------- */
+
+/** Square n (1-100) -> column / row on screen (row 0 at the top), snaking left-right. */
+function cellXY(n: number) {
+  const r = Math.floor((n - 1) / 10), c = (n - 1) % 10;
+  return { col: r % 2 === 0 ? c : 9 - c, row: 9 - r };
+}
+function SnakesBoard({ s, seat, t, name, move }: BoardProps) {
+  const st = s as unknown as SnakeS;
+  const mine = !st.over && st.turn === seat;
+  const center = (n: number) => { const { col, row } = cellXY(n); return [col * 10 + 5, row * 10 + 5]; };
+  return (
+    <>
+      <div className="relative mx-auto aspect-square w-full max-w-[22rem] overflow-hidden rounded-lg border-[1.5px] border-line">
+        <div className="grid size-full grid-cols-10">
+          {Array.from({ length: 100 }, (_, k) => {
+            const row = Math.floor(k / 10), col = k % 10;
+            const r = 9 - row, n = r * 10 + (r % 2 === 0 ? col : 9 - col) + 1;
+            return (
+              <div key={n} className="relative text-[9px] leading-none text-ink/60" style={{ background: (row + col) % 2 ? "#ead8b5" : "#f6ecd6" }}>
+                <span className="absolute top-0.5 left-0.5">{n}</span>
+              </div>
+            );
+          })}
+        </div>
+        <svg viewBox="0 0 100 100" className="pointer-events-none absolute inset-0 size-full" aria-hidden>
+          {Object.entries(JUMPS).map(([a, b]) => {
+            const [x1, y1] = center(Number(a)), [x2, y2] = center(b);
+            const up = b > Number(a);
+            return up ? (
+              <line key={a} x1={x1} y1={y1} x2={x2} y2={y2} stroke="#5ec46a" strokeWidth="2.2" strokeDasharray="1 1.4" strokeLinecap="round" />
+            ) : (
+              <path key={a} d={`M${x1} ${y1} Q${(x1 + x2) / 2 + 8} ${(y1 + y2) / 2} ${x2} ${y2}`} stroke="#e0564c" strokeWidth="1.8" fill="none" strokeLinecap="round" />
+            );
+          })}
+          {st.pos.map((n, i) => {
+            if (!n) return null;
+            const [x, y] = center(n);
+            return <circle key={i} cx={x + (i % 2) * 3 - 1.5} cy={y + (i > 1 ? 3 : 0) - 1.5} r="2.6" fill={SEAT_COLORS[i]} stroke="#1d1d24" strokeWidth="0.6" />;
+          })}
+        </svg>
+      </div>
+      <div className="flex items-center justify-between gap-3 text-sm">
+        <span className="text-cream/60">
+          {st.last
+            ? `${name(t.players[st.last.seat])} rolled ${st.last.roll}: ${st.last.from || "start"} → ${st.last.to}${JUMPS[st.last.from + st.last.roll] ? (st.last.to > st.last.from + st.last.roll ? " 🪜 ladder!" : " 🐍 snake!") : st.last.to === st.last.from ? " (need an exact roll)" : ""}`
+            : "Everyone starts off the board."}
+        </span>
+        <button onClick={() => move({})} disabled={!mine} className={btn}>Roll 🎲</button>
+      </div>
+      <p className="text-xs text-cream/40">Green dotted lines are ladders (up), red curves are snakes (down).</p>
+    </>
+  );
+}
+
+/* ---------- Last Card ---------- */
+
+const CARD_BG: Record<string, string> = { r: "#d9453b", y: "#e8b830", g: "#3f9e5a", b: "#3f7fd0" };
+const COLOR_NAME: Record<string, string> = { r: "red", y: "yellow", g: "green", b: "blue" };
+const FACE: Record<string, string> = { S: "⊘", R: "⇄", "+": "+2", W: "★", W4: "+4", A: "⏭", D: "ALL", WR4: "⇄4", W6: "+6", W10: "+10", WC: "🎯" };
+const face = (c: string) => FACE[cardVal(c)] ?? cardVal(c);
+const WILD_NAME: Record<string, string> = { W: "wild", W4: "wild draw four", WR4: "wild reverse draw four", W6: "wild draw six", W10: "wild draw ten", WC: "colour roulette" };
+const VAL_NAME: Record<string, string> = { S: "skip", R: "reverse", "+": "draw two", "+2": "draw two", "+4": "draw four", A: "skip everyone", D: "discard all" };
+function Card({ c, onClick, disabled, small, className = "", style }: { c: string; onClick?: () => void; disabled?: boolean; small?: boolean; className?: string; style?: React.CSSProperties }) {
+  const wild = c[0] === "W";
+  return (
+    <button
+      onClick={onClick}
+      disabled={disabled}
+      aria-label={wild ? WILD_NAME[c] : `${COLOR_NAME[c[0]]} ${VAL_NAME[cardVal(c)] ?? cardVal(c)}`}
+      className={`grid shrink-0 place-items-center rounded-lg border-2 border-white/90 font-bold text-white shadow-md transition-transform duration-150 ${small ? "h-14 w-10 text-base" : "h-20 w-14 text-xl"} disabled:cursor-default ${className}`}
+      style={{ background: c === "W6" || c === "W10" ? "radial-gradient(#5a1018, #14050a)" : wild ? "conic-gradient(#d9453b 0 25%, #e8b830 0 50%, #3f9e5a 0 75%, #3f7fd0 0)" : CARD_BG[c[0]], color: c === "W6" || c === "W10" ? "#ff5a5a" : undefined, textShadow: "0 1px 2px #0008", ...style }}
+    >
+      {face(c)}
+    </button>
+  );
+}
+const TILT = [-9, 6, -3, 11, -6, 3]; // fixed tilts for the cards under the top one, so the pile doesn't jitter
+function CardsBoard({ s, seat, t, name, move, mercy }: BoardProps & { mercy?: boolean }) {
+  const hand = s.hand as string[], top = s.top as string, under = (s.under as string[]) ?? [], color = s.color as string, counts = s.counts as number[];
+  const pending = (s.pending as number) ?? 0, uncalled = (s.uncalled as number) ?? -1, played = s.played as number;
+  const lastDraw = (s.lastDraw as number) ?? 0, out = (s.out as boolean[]) ?? [];
+  const mine = !s.over && s.turn === seat;
+  const [wild, setWild] = useState<number | null>(null);
+  const [swap, setSwap] = useState<number | null>(null); // No Mercy: a 7 or 0 waiting for the player to choose swap / no swap
+  const [call, setCall] = useState(false);
+  const play = (m: Record<string, unknown>) => (move({ ...m, call: call || undefined }), setWild(null), setSwap(null), setCall(false));
+  const canPlay = (c: string) => (mercy ? mercyPlayable(c, top, color, pending, lastDraw) : playable(c, top, color, pending));
+  // keys that survive other cards leaving the hand, so only new cards animate in
+  const seen: Record<string, number> = {};
+  const keyed = hand.map((c) => `${c}#${(seen[c] = (seen[c] ?? 0) + 1)}`);
+  const [main, ...notes] = ((s.last as string) || "").split("|");
+  const [who, what, extra, extra2] = main.split(":");
+  const nm = (i: string | number) => name(t.players[+i]);
+  const lastText = [
+    !who ? "" : what === "drew" ? `${nm(who)} drew ${extra}` : what === "call" ? `${nm(who)}: "Last card!"` : what === "caught" ? `${nm(who)} caught ${nm(extra)}: +2`
+      : !mercy ? "" : cardVal(what) === "7" && extra ? `${nm(who)} swapped hands with ${nm(extra)}` : cardVal(what) === "0" && extra === "all" ? `${nm(who)} passed every hand along`
+      : cardVal(what) === "D" && +extra ? `${nm(who)} dumped ${extra} more ${COLOR_NAME[what[0]]}` : what === "WC" ? `🎯 ${nm(extra)} drew ${extra2} looking for ${COLOR_NAME[color]}`
+      : cardVal(what) === "A" ? `${nm(who)} skipped everyone` : "",
+    ...notes.map((n) => `💀 ${nm(n.split(":")[1])} hit ${MERCY_OUT} cards and is out`),
+  ].filter(Boolean).join(" · ");
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap justify-center gap-2 text-xs">
+        {counts.map((n, i) => (
+          <span key={i} className={`rounded-full border-[1.5px] px-2.5 py-1 transition-colors ${out[i] ? "border-line text-cream/30 line-through" : s.turn === i && !s.over ? "border-cream bg-cream/10" : "border-line text-cream/60"}`}>
+            {out[i] ? `💀 ${name(t.players[i])}` : <>{name(t.players[i])} · <span className={mercy && n >= MERCY_OUT - 5 ? "font-semibold text-red-400" : ""}>{n} card{n === 1 ? "" : "s"}</span></>}
+            {n === 1 && !s.over && !out[i] && uncalled !== i ? " · 🔔" : ""}
+          </span>
+        ))}
+      </div>
+      <div className="relative flex items-center justify-center gap-6 rounded-xl bg-[radial-gradient(#2d6b48,#1d4a31)] py-5">
+        <button
+          disabled={!mine}
+          onClick={() => play({ op: "draw" })}
+          className="group text-center text-[11px] text-cream/70 disabled:cursor-default"
+          aria-label={pending ? `Take ${pending} cards` : "Draw a card"}
+        >
+          <span className="relative block h-20 w-14">
+            {[2, 1, 0].map((k) => (
+              <span key={k} className="absolute inset-0 rounded-lg border-2 border-white/80 bg-[repeating-linear-gradient(45deg,#1d1d24_0_4px,#2b2b36_4px_8px)] shadow" style={{ transform: `translate(${k * 2}px, ${-k * 2}px)` }} />
+            ))}
+            <span className="absolute inset-0 grid place-items-center font-mono text-lg text-cream group-enabled:group-hover:-translate-y-1">{s.deck as number}</span>
+          </span>
+          deck
+        </button>
+        <div className="text-center text-[11px] text-cream/70">
+          <span className="relative block h-20 w-14">
+            {under.map((c, k) => (
+              <Card key={`u${played - 1 - under.length + k}`} c={c} disabled className="absolute inset-0" style={{ transform: `rotate(${TILT[(played - 1 - under.length + k) % TILT.length]}deg)` }} />
+            ))}
+            <Card key={`t${played}`} c={top} disabled className="card-in absolute inset-0" style={{ "--r": `${TILT[(played - 1) % TILT.length]}deg`, transform: `rotate(var(--r))` } as React.CSSProperties} />
+          </span>
+          <span className="mt-1 inline-flex items-center gap-1">
+            <i className="size-2.5 rounded-full" style={{ background: CARD_BG[color] }} /> {COLOR_NAME[color]} · {(s.dir as number) === 1 ? "↻" : "↺"}
+          </span>
+        </div>
+        {pending > 0 && !s.over && (
+          <div key={pending} className="card-in absolute top-2 right-3 rounded-full bg-red-600 px-2.5 py-1 font-mono text-sm font-bold text-white shadow">+{pending}</div>
+        )}
+        {lastText && <div className="absolute bottom-1.5 left-1/2 max-w-[95%] -translate-x-1/2 truncate text-[11px] whitespace-nowrap text-cream/60">{lastText}</div>}
+      </div>
+      {uncalled >= 0 && !s.over && (
+        <div className="flex justify-center">
+          {uncalled === seat ? (
+            <button onClick={() => move({ op: "call" })} className={`${btn} animate-pulse`}>🔔 Last card! (quick, before you're caught)</button>
+          ) : (
+            <button onClick={() => move({ op: "catch" })} className={`${btn} animate-pulse`}>🚨 Catch {name(t.players[uncalled])}! They didn't call it</button>
+          )}
+        </div>
+      )}
+      {wild !== null && (
+        <div className="flex items-center justify-center gap-2" role="group" aria-label="Pick a colour">
+          <span className="text-sm">Pick a colour:</span>
+          {Object.keys(CARD_BG).map((c) => (
+            <button key={c} onClick={() => play({ i: wild, color: c })} aria-label={COLOR_NAME[c]} className="size-8 rounded-full border-2 border-white transition-transform hover:scale-110" style={{ background: CARD_BG[c] }} />
+          ))}
+          <button onClick={() => setWild(null)} className="text-sm text-cream/60">cancel</button>
+        </div>
+      )}
+      {swap !== null && (
+        <div className="flex flex-wrap items-center justify-center gap-2" role="group" aria-label="Swap hands or not">
+          {cardVal(hand[swap]) === "0" ? (
+            <button onClick={() => play({ i: swap })} className={`${ghost} py-1`}>Pass every hand along</button>
+          ) : (
+            <>
+              <span className="text-sm">Swap hands with:</span>
+              {counts.map((n, j) => j !== seat && !out[j] && (
+                <button key={j} onClick={() => play({ i: swap, target: j })} className={`${ghost} py-1`}>{name(t.players[j])} · {n}</button>
+              ))}
+            </>
+          )}
+          <button onClick={() => play({ i: swap, plain: true })} className={`${ghost} py-1`}>Don&apos;t swap</button>
+          <button onClick={() => setSwap(null)} className="text-sm text-cream/60">cancel</button>
+        </div>
+      )}
+      {mercy && out[seat] && <p className="rounded-lg bg-red-900/50 px-3 py-2 text-center text-sm">💀 You hit {MERCY_OUT} cards and you&apos;re out. Watch the rest fight it out, or go play something else.</p>}
+      <div>
+        <h3 className="mb-1.5 font-mono text-[11px] tracking-widest text-cream/45 uppercase">Your hand · {hand.length}{mercy ? ` · out at ${MERCY_OUT}` : ""}</h3>
+        <div className="flex flex-wrap gap-1.5">
+          {hand.map((c, i) => {
+            const ok = mine && canPlay(c);
+            return (
+              <Card
+                key={keyed[i]}
+                c={c}
+                small
+                disabled={!ok}
+                onClick={() => (c[0] === "W" ? (setSwap(null), setWild(i)) : mercy && (cardVal(c) === "7" || cardVal(c) === "0") ? (setWild(null), setSwap(i)) : play({ i }))}
+                className={`card-deal ${ok ? "ring-2 ring-cream/80 hover:-translate-y-2" : mine ? "opacity-50" : ""}`}
+              />
+            );
+          })}
+        </div>
+      </div>
+      {mine && (
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          {pending > 0 && <span className="text-sm text-cream/70">{mercy ? "Stack any + card, or" : `Stack a ${cardVal(top) === "+" ? "+2 or +4" : "+4"}, or`}</span>}
+          <button onClick={() => play({ op: "draw" })} className={pending ? btn : ghost}>
+            {pending ? `Take ${pending} cards` : mercy && !hand.some(canPlay) ? "Draw until you can play" : mercy ? "Draw 1 & pass" : "Draw a card"}
+          </button>
+          {hand.length === 2 && (
+            <button onClick={() => setCall(!call)} aria-pressed={call} className={call ? btn : ghost}>
+              🔔 {call ? "Calling last card" : "Call last card"}
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** No Mercy rules in plain words: every card with what it does. */
+const MERCY_CARDS: [card: string, what: string][] = [
+  ["g5", "Number card. Play it on the same colour or the same number."],
+  ["b0", "0: you can make everyone pass their whole hand to the next player, or just play it as a number."],
+  ["y7", "7: you can swap your hand with any player you pick (the fewest cards is best!), or just play it as a number."],
+  ["rS", "Skip: the next player misses their turn."],
+  ["gR", "Reverse: play goes the other way."],
+  ["bA", "Skip everyone: all other players miss a turn, so you go again."],
+  ["yD", "Discard all: also put down every other card of this colour from your hand."],
+  ["r+2", "+2: the next player picks up 2 cards (unless they stack a + card)."],
+  ["g+4", "+4: the next player picks up 4 cards (unless they stack a + card)."],
+  ["WR4", "Wild reverse +4: pick a colour, play turns around, and the new next player picks up 4."],
+  ["W6", "Wild +6: pick a colour, the next player picks up 6."],
+  ["W10", "Wild +10: pick a colour, the next player picks up 10."],
+  ["WC", "Colour roulette: pick a colour. The next player keeps drawing until they get that colour, then misses their turn."],
+];
+function MercyManual() {
+  // native <details> does the minimizing; the choice is remembered on this device
+  const [open] = useState(() => localStorage.getItem("mercyManual") !== "closed");
+  return (
+    <details
+      open={open}
+      onToggle={(e) => localStorage.setItem("mercyManual", e.currentTarget.open ? "open" : "closed")}
+      className="group max-h-[35%] shrink-0 overflow-y-auto rounded-xl border-[1.5px] border-line px-4 py-3 text-sm"
+    >
+      <summary className="flex cursor-pointer list-none items-center justify-between font-semibold [&::-webkit-details-marker]:hidden">
+        📖 How to play No Mercy
+        <span className="text-xs font-normal text-cream/50 group-open:hidden">show ▸</span>
+        <span className="hidden text-xs font-normal text-cream/50 group-open:inline">hide ▾</span>
+      </summary>
+      <div className="mt-3 space-y-4">
+        <ul className="list-disc space-y-1 pl-5 text-cream/80">
+          <li><b>Goal:</b> be the first to get rid of all your cards, or the last player still in.</li>
+          <li><b>Your turn:</b> play one card that matches the top card&apos;s colour or symbol. Wild cards go on anything.</li>
+          <li><b>Can&apos;t play?</b> You keep drawing until you get a card you can play.</li>
+          <li><b>Saving a card?</b> You can draw even when you could play: you take 1 card and your turn ends. Handy for keeping a +6 or +10 for later.</li>
+          <li><b>Stacking:</b> when someone plays a + card on you, you can put any + card on top. The total adds up and moves on. Whoever can&apos;t (or won&apos;t) add one picks up the whole lot and misses their turn.</li>
+          <li><b>Mercy rule:</b> hold {MERCY_OUT} cards or more and you&apos;re out.</li>
+          <li><b>Last card:</b> when you&apos;re down to 2 cards, press 🔔 before playing. Forget, and anyone can catch you: you pick up 2.</li>
+        </ul>
+        <div>
+          <h4 className="mb-2 font-mono text-[11px] tracking-widest text-cream/45 uppercase">The cards</h4>
+          <ul className="space-y-2">
+            {MERCY_CARDS.map(([c, what]) => (
+              <li key={c} className="flex items-center gap-3">
+                <Card c={c} small disabled />
+                <span className="text-cream/80">{what}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+        <div className="rounded-lg bg-ink px-3 py-2 text-cream/80">
+          <b>Why play a 0 or a 7?</b> They change whose cards are whose. Holding lots of cards? Play a <b>7</b> and take the smallest hand at the table. Someone about to win? A <b>0</b> takes their last cards away and passes them on, and a <b>7</b> can grab them for yourself.
+        </div>
+      </div>
+    </details>
+  );
+}
+
+/* ---------- Imposter ---------- */
+
+function ImposterBoard({ s, seat, t, name, move }: BoardProps) {
+  const st = s as unknown as ImpS;
+  const [text, setText] = useState("");
+  const amImp = st.imp === seat;
+  const submit = (m: Record<string, unknown>) => (move(m), setText(""));
+  return (
+    <div className="space-y-4">
+      <div className={`rounded-xl px-4 py-3 text-center ${amImp && !st.over ? "bg-red-900/60" : "bg-ink"}`}>
+        <div className="font-mono text-[11px] tracking-widest text-cream/50 uppercase">Category: {st.cat}</div>
+        {st.over ? (
+          <div className="mt-1 text-lg">The word was <b>{st.word}</b>. The imposter was <b>{name(t.players[st.imp])}</b>.</div>
+        ) : amImp ? (
+          <div className="mt-1 text-lg font-bold">You are the IMPOSTER 🕵️<span className="block text-sm font-normal text-cream/70">Blend in. Guess what the word is from the clues.</span></div>
+        ) : (
+          <div className="mt-1 text-lg">Secret word: <b>{st.word}</b><span className="block text-sm text-cream/60">Give a clue that proves you know it, without giving it away.</span></div>
+        )}
+      </div>
+      <ol className="space-y-1 text-sm">
+        {t.players.map((id, i) => (
+          <li key={id} className="flex items-center gap-2">
+            <i className="size-3 shrink-0 rounded-full" style={{ background: SEAT_COLORS[i] }} />
+            <span className="w-28 shrink-0 truncate">{name(id)}</span>
+            <span className="min-w-0 flex-1 truncate">{st.clues[i] ?? <span className="text-cream/40">{st.phase === "clues" && st.turn === i ? "thinking…" : "—"}</span>}</span>
+            {st.phase === "vote" && st.votes[i] !== null && <span className="text-xs text-cream/50">voted ✓</span>}
+            {st.over && <span className="text-xs text-cream/50">→ {st.votes[i] !== null && st.votes[i]! >= 0 ? name(t.players[st.votes[i]!]) : "—"}</span>}
+          </li>
+        ))}
+      </ol>
+      {st.phase === "clues" && st.turn === seat && (
+        <form className="flex gap-2" onSubmit={(e) => (e.preventDefault(), submit({ clue: text }))}>
+          <input value={text} onChange={(e) => setText(e.target.value)} maxLength={30} autoFocus placeholder="Your clue (one word is best)" aria-label="Your clue" className="w-full rounded-lg border-[1.5px] border-line bg-transparent px-3 py-1.5 text-sm outline-none focus:border-cream/70" />
+          <button className={btn} disabled={!text.trim()}>Give clue</button>
+        </form>
+      )}
+      {st.phase === "vote" && seat >= 0 && (
+        <div>
+          <h3 className="mb-1.5 font-mono text-[11px] tracking-widest text-cream/45 uppercase">Who is the imposter? Talk it over in chat, then vote</h3>
+          <div className="flex flex-wrap gap-1.5">
+            {t.players.map((id, i) => i !== seat && (
+              <button key={id} onClick={() => move({ vote: i })} className={ghost}>{name(id)}</button>
+            ))}
+          </div>
+          {st.votes[seat] !== null && <p className="mt-1 text-xs text-cream/50">Vote cast. You can still change it until everyone has voted.</p>}
+        </div>
+      )}
+      {st.phase === "guess" && (
+        amImp ? (
+          <form className="flex gap-2" onSubmit={(e) => (e.preventDefault(), submit({ guess: text }))}>
+            <input value={text} onChange={(e) => setText(e.target.value)} maxLength={30} autoFocus placeholder="You were caught! Guess the word to win" aria-label="Your guess" className="w-full rounded-lg border-[1.5px] border-line bg-transparent px-3 py-1.5 text-sm outline-none focus:border-cream/70" />
+            <button className={btn} disabled={!text.trim()}>Guess</button>
+          </form>
+        ) : (
+          <p className="text-sm text-cream/70">Caught! {name(t.players[st.out])} gets one guess at the word…</p>
+        )
+      )}
+      {st.over && st.guess && <p className="text-sm text-cream/60">The imposter guessed “{st.guess}”.</p>}
+      {st.over && st.out === -1 && <p className="text-sm text-cream/60">The vote was a tie, so the imposter got away.</p>}
+    </div>
+  );
+}

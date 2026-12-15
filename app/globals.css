@@ -1,0 +1,137 @@
+@import "tailwindcss";
+
+@theme {
+  --color-ink: #0e0e0d;
+  --color-panel: #141413;
+  --color-cream: #ece4d2;
+  --color-line: #ece4d22e;
+  --font-sans: var(--font-geist-sans), system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, monospace;
+}
+
+html,
+body {
+  background: var(--color-ink);
+  color: var(--color-cream);
+  color-scheme: dark;
+}
+
+/* faint halftone texture, nod to the reference art */
+.halftone {
+  background-image: radial-gradient(#ece4d20f 1px, transparent 1px);
+  background-size: 6px 6px;
+}
+
+::selection {
+  background: var(--color-cream);
+  color: var(--color-ink);
+}
+
+/* office sprites: crisp pixels, 16x32 character frames, 6 frames per facing */
+.pixel,
+.pixel * {
+  image-rendering: pixelated;
+}
+.char {
+  width: var(--fw, 16px);
+  height: 32px;
+  animation: char-frames 1s steps(6) infinite;
+}
+/* 6 frames per facing; --d picks the facing block, --fw is the frame width (16, or 32 for side sitting) */
+@keyframes char-frames {
+  from {
+    background-position: calc(var(--d) * var(--fw, 16px) * -6) 0;
+  }
+  to {
+    background-position: calc(var(--d) * var(--fw, 16px) * -6 - var(--fw, 16px) * 6) 0;
+  }
+}
+
+/* two-frame Christmas lights */
+.twinkle {
+  animation: twinkle 1.2s steps(1) infinite;
+}
+@keyframes twinkle {
+  0% {
+    background-position: var(--f0);
+  }
+  50% {
+    background-position: var(--f1);
+  }
+}
+/* snow falling outside the windows: two layers of 1px flakes drifting at different speeds */
+.snow {
+  background-image:
+    radial-gradient(#fff 0.6px, transparent 0.8px), radial-gradient(#ffffffb0 0.5px, transparent 0.7px);
+  background-size: 7px 6px, 5px 9px;
+  animation: snow 4s linear infinite;
+}
+@keyframes snow {
+  to {
+    background-position: 2px 12px, -3px 18px;
+  }
+}
+/* emotes: dance bounce, floating emote icon */
+.dance {
+  animation: dance-bounce 0.46s steps(1) infinite;
+}
+@keyframes dance-bounce {
+  50% {
+    transform: translateY(-2px);
+  }
+}
+.emote {
+  animation: emote-float 1.6s ease-in-out infinite;
+}
+@keyframes emote-float {
+  50% {
+    transform: translateY(-2px);
+  }
+}
+/* boxing fighters: --n frames of 64px; one-shot animations (punch, hurt, K.O.) hold their last frame */
+.fighter {
+  animation: fighter-frames var(--dur) steps(var(--n), jump-none) var(--count) forwards;
+}
+@keyframes fighter-frames {
+  to {
+    background-position: calc((var(--n) - 1) * -64px) 0;
+  }
+}
+.eq {
+  height: 40%;
+  animation: eq 0.9s ease-in-out infinite alternate;
+}
+@keyframes eq {
+  to {
+    height: 100%;
+  }
+}
+/* Last Card: the played card drops onto the pile, new cards slide into your hand */
+.card-in {
+  animation: card-in 0.35s cubic-bezier(0.2, 0.9, 0.3, 1.2);
+}
+@keyframes card-in {
+  from {
+    opacity: 0;
+    transform: translateY(-40px) scale(1.25) rotate(calc(var(--r, 0deg) - 25deg));
+  }
+}
+.card-deal {
+  animation: card-deal 0.3s ease-out backwards;
+}
+@keyframes card-deal {
+  from {
+    opacity: 0;
+    transform: translateX(-24px) translateY(-12px) rotate(-12deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .twinkle, .snow, .char, .dance, .emote, .fighter, .eq, .card-in, .card-deal {
+    animation: none;
+  }
+}
+
+dialog::backdrop {
+  background: #000a;
+}
