@@ -2,6 +2,7 @@
 
 // Pixel office. Art: LimeZu "Modern Interiors" FREE version — non-commercial use only
 // (public/office/LICENSE-LimeZu-ModernInteriors-Free.txt). Buy the full pack before any commercial use.
+import { Emote, emoteOf } from "./emotes";
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { CHARACTERS as CHARS, COLORS, DEFAULT_OUTFIT, HATS, PETS, type Outfit } from "@/lib/outfits";
 import { clampToRing, COMBAT_MS, FACING, inRing, PUNCH_COOLDOWN_MS, RING_EXIT } from "@/lib/ring";
@@ -203,6 +204,7 @@ const ROOM: Thing[] = [
   { s: "plantSmall", x: GAME_X + GAMEW - 20, y: 180 },
   { s: "bookshelf", x: GAME_X + 110, y: 22 },
   { s: "cabinet", x: GAME_X + 222, y: 15 }, // Connect Four arcade: E or click to play
+  { s: "cabinet", x: GAME_X + 92, y: 15 }, // Blocks arcade
   ...GAME_TABLES.flatMap(({ s, x, y }): Thing[] => [
     { s: "chairL", x: x - 15, y: y - 8, seats: [[7, 22, 0]] },
     { s, x, y },
@@ -243,6 +245,7 @@ const SIT_REACH = 24; // how close you must be to sit down
 // Things you use with E (or a click): where you stand to use them, and the box you can click.
 const GADGETS = [
   { use: "arcade" as string, at: { x: GAME_X + 230, y: 46 }, box: { x0: GAME_X + 222, y0: 15, x1: GAME_X + 238, y1: 40 } },
+  { use: "blocks", at: { x: GAME_X + 100, y: 46 }, box: { x0: GAME_X + 92, y0: 15, x1: GAME_X + 108, y1: 40 } },
   { use: "radio" as const, at: { x: 19, y: 188 }, box: { x0: 9, y0: 173, x1: 29, y1: 183 } },
 ];
 const USE_REACH = 28;
@@ -330,7 +333,9 @@ function Person({ who, p, isMe, bubble, fight, punching, hurt, mic }: { who: Who
         transition: isMe ? undefined : "left 0.25s linear, top 0.25s linear", // = office poll interval
       }}
     >
-      {bubble && (
+      {bubble && emoteOf(bubble) ? (
+        <Emote key={bubble} name={emoteOf(bubble)!} size={16} className="card-in absolute bottom-[calc(100%+9px)] left-1/2 -ml-2" />
+      ) : bubble && (
         <div className="absolute bottom-[calc(100%+9px)] left-1/2 w-max max-w-[90px] -translate-x-1/2 rounded-[3px] bg-cream px-[3px] py-[1.5px] text-[5px] leading-[1.25] font-medium wrap-anywhere text-ink">
           {bubble}
         </div>
@@ -882,7 +887,7 @@ export function Office({
           <div className="absolute z-[1] font-mono text-[6px] font-bold text-ink/50" style={{ left: W - 30, top: DOOR.y0 - 8 }}>GYM →</div>
           <div className="absolute z-[1] font-mono text-[6px] font-bold text-ink/50" style={{ left: GYM_X + 4, top: DOOR.y0 - 8 }}>← OFFICE</div>
           <div className="absolute font-mono text-[6px] leading-none font-bold text-ink/60" style={{ left: 162, top: H - 12, zIndex: 3 }}>GAMES ↓</div>
-          {[...GAME_TABLES.map((t) => ({ x: t.x + 16, y: t.y + 20, name: GAMES[t.game].name })), { x: GAME_X + 230, y: 41, name: "Connect Four" }].map((l) => (
+          {[...GAME_TABLES.map((t) => ({ x: t.x + 16, y: t.y + 20, name: GAMES[t.game].name })), { x: GAME_X + 230, y: 41, name: "Connect Four" }, { x: GAME_X + 100, y: 41, name: "Blocks" }].map((l) => (
             // painted on the floor: above the floor and rugs, under furniture and people
             <div key={l.name} className="absolute -translate-x-1/2 rounded-sm bg-ink/10 px-0.5 font-mono text-[5px] leading-[7px] font-bold whitespace-nowrap text-ink/60" style={{ left: l.x, top: l.y + 3, zIndex: 2 }}>
               {l.name}

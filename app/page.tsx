@@ -4,6 +4,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Avatar, Logo } from "./avatars";
 import { Office, roomName, type Fight, type Pos } from "./office";
 import { Arcade, Radio, type RadioState } from "./fun";
+import { Blocks } from "./blocks";
+import { Emote, EMOTES, emoteOf, emoteText, QUICK } from "./emotes";
 import { GameDialog, Leaderboard, needsMe, type TableView } from "./tables";
 import { useVoice, VoiceControl, voiceInbox } from "./voice";
 import { GAMES } from "@/lib/games";
@@ -207,6 +209,7 @@ function Room({ s, call, post, setFast }: { s: State; call: Call; post: (body: R
   const [radioOpen, setRadioOpen] = useState(false);
   const [tableGame, setTableGame] = useState<string | null>(null);
   const [board, setBoard] = useState(false);
+  const [blocks, setBlocks] = useState(false);
   const waiting = s.tables.find((t) => needsMe(t, s.me));
   // Left sidebar (rooms + members). Remembered per browser; Room only renders client-side, so localStorage is safe here.
   const [navOpen, setNavOpen] = useState(() => localStorage.getItem("bunker-nav") !== "closed");
@@ -340,7 +343,7 @@ function Room({ s, call, post, setFast }: { s: State; call: Call; post: (body: R
               onLook={(look) => call({ action: "look", ...look })}
               onArcade={() => setArcadeOpen(true)}
               onRadio={() => setRadioOpen(true)}
-              onGame={(g) => (g === "leaderboard" ? setBoard(true) : setTableGame(g))}
+              onGame={(g) => (g === "leaderboard" ? setBoard(true) : g === "blocks" ? setBlocks(true) : setTableGame(g))}
               voice={{ on: s.voice ?? [], talking: voiceChat.talking }}
               toolbar={<VoiceControl v={voiceChat} />}
             />
@@ -359,8 +362,9 @@ function Room({ s, call, post, setFast }: { s: State; call: Call; post: (body: R
           🕹️ Your move in Connect Four
         </button>
       )}
+      <Blocks open={blocks} onClose={() => setBlocks(false)} />
       <Leaderboard open={board} onClose={() => setBoard(false)} me={s.me} users={users} />
-      <GameDialog game={tableGame} onClose={() => setTableGame(null)} onSwitch={setTableGame} tables={s.tables} me={s.me} users={users} call={call} chat={<Chat items={feed} {...ctx} emotes />} />
+      <GameDialog game={tableGame} onClose={() => setTableGame(null)} onSwitch={setTableGame} tables={s.tables} me={s.me} users={users} call={call} chat={<Chat items={feed} {...ctx} emotes />} bubbles={bubbles(s.items)} />
       {!tableGame && waiting && (
         <button onClick={() => setTableGame(waiting.game)} className="fixed bottom-36 left-1/2 z-40 -translate-x-1/2 rounded-full bg-cream px-4 py-2 text-sm font-semibold text-ink shadow-lg">
           {GAMES[waiting.game].emoji} Your move in {GAMES[waiting.game].name}
@@ -375,13 +379,12 @@ type Ctx = { users: Record<string, User>; online: Set<string>; me: string; call:
 
 /* ---------- chat ---------- */
 
-// one tap sends it to chat; for the game window, so trash talk doesn't need typing mid-turn
-const EMOTES = ["😂", "🤡", "💀", "😭", "🔥", "🫡", "🥱 too easy", "🧂 salty?", "🤫 shhh", "🙏 have mercy", "🎯 that one's for you", "👋 bye bye", "😤 rematch!", "🐐"];
-
 function Chat({ items, users, me, call, openProfile, openPosts, online, emotes }: Ctx & { items: Item[]; emotes?: boolean }) {
   const box = useRef<HTMLDivElement>(null);
   const [text, setText] = useState("");
   const [image, setImage] = useState<string | null>(null);
+  const [quick, setQuick] = useState(false); // game window: the sticker + quick-chat panel
+  const say = (text: string) => (setQuick(false), call({ action: "send", kind: "msg", text }).catch(() => {}));
   const last = items.at(-1)?.id;
 
   useEffect(() => {
@@ -418,7 +421,9 @@ function Chat({ items, users, me, call, openProfile, openPosts, online, emotes }
                         />
                       </a>
                     )}
-                    {i.text && (
+                    {emoteOf(i.text) ? (
+                      <Emote name={emoteOf(i.text)!} size={56} className="card-in" />
+                    ) : i.text && (
                       <p className={`rounded-2xl bg-cream px-3.5 py-2 text-[15px] font-medium wrap-anywhere whitespace-pre-wrap text-ink ${mine ? "rounded-tr-sm" : "rounded-tl-sm"}`}>
                         {i.text}
                       </p>
@@ -437,13 +442,22 @@ function Chat({ items, users, me, call, openProfile, openPosts, online, emotes }
           );
         })}
       </div>
-      {emotes && (
-        <div className="flex flex-wrap gap-1 border-t-[1.5px] border-line px-3 pt-2" role="group" aria-label="Quick trash talk">
-          {EMOTES.map((e) => (
-            <button key={e} type="button" onClick={() => call({ action: "send", kind: "msg", text: e }).catch(() => {})} className="rounded-full border-[1.5px] border-line px-2 py-0.5 text-xs whitespace-nowrap hover:border-cream/60">
-              {e}
-            </button>
-          ))}
+      {emotes && quick && (
+        <div className="space-y-2 border-t-[1.5px] border-line px-3 pt-2">
+          <div className="grid grid-cols-6 gap-1" role="group" aria-label="Stickers">
+            {EMOTES.map((e) => (
+              <button key={e} type="button" onClick={() => say(emoteText(e))} title={e} className="grid place-items-center rounded-lg p-1 transition-transform hover:scale-110 hover:bg-cream/10">
+                <Emote name={e} size={32} />
+              </button>
+            ))}
+          </div>
+          <div className="flex flex-wrap gap-1" role="group" aria-label="Quick chat">
+            {QUICK.map((q) => (
+              <button key={q} type="button" onClick={() => say(q)} className="rounded-full border-[1.5px] border-line px-2 py-0.5 text-xs whitespace-nowrap hover:border-cream/60">
+                {q}
+              </button>
+            ))}
+          </div>
         </div>
       )}
       {image && (
@@ -455,7 +469,7 @@ function Chat({ items, users, me, call, openProfile, openPosts, online, emotes }
         </div>
       )}
       <form
-        className={`flex gap-2 p-3 md:p-4 ${image || emotes ? "" : "border-t-[1.5px] border-line"}`}
+        className={`flex gap-2 p-3 md:p-4 ${image || (emotes && quick) ? "" : "border-t-[1.5px] border-line"}`}
         onSubmit={async (e) => {
           e.preventDefault();
           if (!text.trim() && !image) return;
@@ -465,6 +479,11 @@ function Chat({ items, users, me, call, openProfile, openPosts, online, emotes }
           await call({ action: "send", kind: "msg", text: t, image: img }).catch(() => (setText(t), setImage(img)));
         }}
       >
+        {emotes && (
+          <button type="button" onClick={() => setQuick(!quick)} aria-pressed={quick} aria-label="Stickers and quick chat" title="Stickers and quick chat" className={`grid shrink-0 place-items-center rounded-lg border-[1.5px] px-1.5 ${quick ? "border-cream bg-cream/10" : "border-line hover:border-cream/60"}`}>
+            <Emote name="laugh" size={24} />
+          </button>
+        )}
         <label className="grid shrink-0 cursor-pointer place-items-center rounded-lg border-[1.5px] border-line px-2.5 hover:border-cream/60 has-focus-visible:outline-2" title="Add photo">
           <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" aria-hidden>
             <rect x="3" y="5" width="18" height="14" rx="2" />
@@ -816,7 +835,7 @@ function ProfileDialog({ user, isMe, online, call, onClose }: { user: User | nul
 
 const myTurn = (games: Game[], me: string) => games.some((g) => g.winner === -1 && g.p[1] && g.p[g.turn] === me);
 
-// Latest chat line per person from the last 6s, shown as a speech bubble in the office.
+// Latest chat line per person from the last 6s, shown as a speech bubble in the office and at card tables.
 function bubbles(items: Item[]) {
   const out: Record<string, string> = {};
   const since = Date.now() - 6000;

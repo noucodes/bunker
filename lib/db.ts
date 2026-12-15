@@ -338,7 +338,10 @@ export function play(token: unknown, input: Record<string, unknown>) {
  * Tables live in memory (a restart ends them); wins per game are saved on the user.
  * ops: create (game) | join | start | move (move) | leave | rematch
  */
-type Table = { id: number; game: string; host: string; players: string[]; gone: string[]; state: Base | null; at: number };
+type Table = { id: number; game: string; host: string; players: string[]; gone: string[]; state: Base | null; at: number; turnAt?: number; turnOf?: number };
+/** Turn timer (card games): a turn left this long is played for them: draw, or take the stack. */
+export const TURN_MS = 30_000;
+const TIMED = new Set(["cards", "mercy"]);
 const tableStore = ((globalThis as unknown as { bunkerTables?: { next: number; list: Table[] } }).bunkerTables ??= { next: 1, list: [] });
 const TABLE_IDLE_MS = 30 * 60_000;
 function tidyTables(now = Date.now()) {
@@ -354,6 +357,7 @@ export function table(token: unknown, input: Record<string, unknown>) {
   const d = db();
   const now = Date.now();
   tidyTables(now);
+  timeouts(now);
   const busy = () => tableStore.list.some((t) => seated(t, u.id) && !t.state?.over && !knockedOut(t, u.id));
   const create = (game: string, players: string[]) => {
     const t: Table = { id: tableStore.next++, game, host: u.id, players, gone: [], state: null, at: now };
@@ -372,13 +376,7 @@ export function table(token: unknown, input: Record<string, unknown>) {
   if (!t) throw new Error("That table is gone");
   const def = GAMES[t.game];
   const seat = t.players.indexOf(u.id);
-  const finish = () => {
-    const winners = t.state!.winners.map((i) => t.players[i]);
-    for (const id of winners) if (d.users[id]) d.users[id].won = { ...d.users[id].won, [t.game]: (d.users[id].won?.[t.game] ?? 0) + 1 };
-    const names = winners.map((id) => d.users[id]?.name ?? "someone").join(", ");
-    announce(d, winners[0] ?? t.host, winners.length ? `🏆 ${names} won ${def.name}` : `${def.emoji} ${def.name} ended in a draw`);
-    save(d);
-  };
+  const finish = () => finishTable(d, t);
   t.at = now;
   switch (input.op) {
     case "join":
@@ -396,7 +394,11 @@ export function table(token: unknown, input: Record<string, unknown>) {
       return;
     case "move":
       if (!t.state || seat < 0 || t.gone.includes(u.id)) throw new Error("You're not playing at this table");
-      def.move(t.state, seat, (input.move ?? {}) as Record<string, unknown>);
+      {
+        const was = (t.state as Base & { turn: number }).turn;
+        def.move(t.state, seat, (input.move ?? {}) as Record<string, unknown>);
+        if (seat === was) t.turnAt = now; // the player on turn acted: fresh clock, even if it's their turn again
+      }
       if (t.state.over) finish();
       return;
     case "leave":
@@ -431,12 +433,41 @@ export function table(token: unknown, input: Record<string, unknown>) {
   }
   throw new Error("Unknown move");
 }
+function finishTable(d: ReturnType<typeof db>, t: Table) {
+  const def = GAMES[t.game];
+  const winners = t.state!.winners.map((i) => t.players[i]);
+  for (const id of winners) if (d.users[id]) d.users[id].won = { ...d.users[id].won, [t.game]: (d.users[id].won?.[t.game] ?? 0) + 1 };
+  const names = winners.map((id) => d.users[id]?.name ?? "someone").join(", ");
+  announce(d, winners[0] ?? t.host, winners.length ? `🏆 ${names} won ${def.name}` : `${def.emoji} ${def.name} ended in a draw`);
+  save(d);
+}
+/** Run the turn timers: restart the clock when the turn moves on, and play out turns that ran past TURN_MS. */
+function timeouts(now = Date.now()) {
+  for (const t of tableStore.list) {
+    const s = t.state as (Base & { turn: number }) | null;
+    if (!s || s.over || !TIMED.has(t.game)) continue;
+    if (t.turnOf !== s.turn || t.turnAt === undefined) Object.assign(t, { turnOf: s.turn, turnAt: now });
+    if (now - t.turnAt! < TURN_MS) continue;
+    const def = GAMES[t.game], who = s.turn;
+    // "draw" takes a pending stack, or draws; No Mercy's draw-until-playable keeps the turn, so press it once more (draw 1 & pass)
+    for (let k = 0; k < 2 && !s.over && s.turn === who; k++) {
+      try {
+        def.move(s, who, { op: "draw" });
+      } catch {
+        break;
+      }
+    }
+    Object.assign(t, { turnOf: s.turn, turnAt: now, at: now });
+    if (s.over) finishTable(db(), t);
+  }
+}
 /** What one member may see of the tables: hidden cards / roles stay hidden. */
 function tablesFor(me: string) {
   return tableStore.list.map((t) => {
     const seat = t.players.indexOf(me);
     const def = GAMES[t.game];
-    return { id: t.id, game: t.game, host: t.host, players: t.players, gone: t.gone, started: !!t.state, state: t.state && (def.view ? def.view(t.state, seat) : t.state) };
+    const left = t.state && !t.state.over && t.turnAt !== undefined ? Math.max(0, Math.ceil((TURN_MS - (Date.now() - t.turnAt)) / 1000)) : null;
+    return { id: t.id, game: t.game, host: t.host, players: t.players, gone: t.gone, started: !!t.state, left, state: t.state && (def.view ? def.view(t.state, seat) : t.state) };
   });
 }
 
@@ -560,6 +591,7 @@ export function snapshot(token: unknown, rev: number) {
   }
   tidyGames(now);
   tidyTables(now);
+  timeouts(now);
   const games = arcade.games;
   const tables = tablesFor(me.id);
   if (advanceRadio(d, now)) save(d);

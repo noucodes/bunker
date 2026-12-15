@@ -2,13 +2,16 @@
 
 // Game room: one dialog per game. Lobby (open a table / join) -> waiting room (host starts) -> the board.
 import { useEffect, useRef, useState } from "react";
+import { CharFace, charFor } from "./office";
+import type { Outfit } from "@/lib/outfits";
+import { Emote, emoteOf } from "./emotes";
 import { Chess, type Square } from "chess.js";
 import { cardVal, damaLegal, GAMES, isKing, JUMPS, MERCY_OUT, mercyPlayable, playable, side, type DamaS, type ImpS, type SnakeS, type TTT } from "@/lib/games";
 
-type U = { id: string; name: string; wins?: number; won?: Record<string, number> };
+type U = { id: string; name: string; avatar?: string; char?: string; outfit?: Outfit; wins?: number; won?: Record<string, number> };
 type Call = (body: Record<string, unknown>) => Promise<unknown>;
 type S = { turn: number; over: boolean; winners: number[] } & Record<string, unknown>;
-export type TableView = { id: number; game: string; host: string; players: string[]; gone: string[]; started: boolean; state: S | null };
+export type TableView = { id: number; game: string; host: string; players: string[]; gone: string[]; started: boolean; left?: number | null; state: S | null };
 
 export const SEAT_COLORS = ["#e0564c", "#5b9bd5", "#e5c04a", "#5ec46a", "#dc77a2", "#b07be0", "#e69545", "#4fc1c1", "#a0a0a0", "#ffffff", "#8fd14f", "#f08080"];
 const btn = "rounded-lg bg-cream px-4 py-2 text-sm font-semibold text-ink hover:bg-white disabled:opacity-40";
@@ -73,7 +76,7 @@ export function Leaderboard({ open, onClose, me, users }: { open: boolean; onClo
   );
 }
 
-export function GameDialog({ game, onClose, onSwitch, tables, me, users, call, chat }: { game: string | null; onClose: () => void; onSwitch?: (game: string) => void; tables: TableView[]; me: string; users: Record<string, U>; call: Call; chat?: React.ReactNode }) {
+export function GameDialog({ game, onClose, onSwitch, tables, me, users, call, chat, bubbles }: { game: string | null; onClose: () => void; onSwitch?: (game: string) => void; tables: TableView[]; me: string; users: Record<string, U>; call: Call; chat?: React.ReactNode; bubbles?: Record<string, string> }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     if (game && !ref.current?.open) ref.current?.showModal();
@@ -93,7 +96,7 @@ export function GameDialog({ game, onClose, onSwitch, tables, me, users, call, c
   if (t && s) {
     if (s.over) status = s.winners.length === 0 ? "It's a draw." : s.winners.includes(seat) ? "You win! 🏆" : `${s.winners.map((i) => name(t.players[i])).join(", ")} won.`;
     else if (s.turn === -1) status = needsMe(t, me) ? "Your vote" : "Waiting for votes…";
-    else status = s.turn === seat ? "Your turn" : `${name(t.players[s.turn])}'s turn`;
+    else status = (s.turn === seat ? "Your turn" : `${name(t.players[s.turn])}'s turn`) + (t.left != null ? ` · ${t.left}s` : "");
   }
 
   return (
@@ -167,7 +170,7 @@ export function GameDialog({ game, onClose, onSwitch, tables, me, users, call, c
                   </span>
                   <span role="status" className={`font-semibold ${needsMe(t, me) || (s.over && s.winners.includes(seat)) ? "text-cream" : "text-cream/60"}`}>{status}</span>
                 </div>
-                <Board game={game} s={s} seat={seat} t={t} name={name} move={(m) => act({ op: "move", id: t.id, move: m })} />
+                <Board game={game} s={s} seat={seat} t={t} name={name} users={users} bubbles={bubbles} move={(m) => act({ op: "move", id: t.id, move: m })} />
                 <div className="flex justify-end gap-2">
                   {s.over && <button onClick={() => act({ op: "rematch", id: t.id })} className={btn}>Rematch</button>}
                   <button onClick={() => act({ op: "leave", id: t.id })} className={ghost}>{s.over ? "Leave table" : t.players.length === 2 ? "Give up" : def.drop ? "Leave game" : "Leave (ends the game)"}</button>
@@ -200,7 +203,7 @@ export function GameDialog({ game, onClose, onSwitch, tables, me, users, call, c
   );
 }
 
-type BoardProps = { game: string; s: S; seat: number; t: TableView; name: (id?: string) => string; move: (m: Record<string, unknown>) => void };
+type BoardProps = { game: string; s: S; seat: number; t: TableView; name: (id?: string) => string; move: (m: Record<string, unknown>) => void; users?: Record<string, U>; bubbles?: Record<string, string> };
 function Board(p: BoardProps) {
   switch (p.game) {
     case "ttt": return <TttBoard {...p} />;
@@ -380,28 +383,38 @@ function SnakesBoard({ s, seat, t, name, move }: BoardProps) {
 
 /* ---------- Last Card ---------- */
 
-const CARD_BG: Record<string, string> = { r: "#d9453b", y: "#e8b830", g: "#3f9e5a", b: "#3f7fd0" };
+const CARD_BG: Record<string, string> = { r: "#e5544a", y: "#f0b93c", g: "#45a66a", b: "#4a86d8" };
 const COLOR_NAME: Record<string, string> = { r: "red", y: "yellow", g: "green", b: "blue" };
-const FACE: Record<string, string> = { S: "⊘", R: "⇄", "+": "+2", W: "★", W4: "+4", A: "⏭", D: "ALL", WR4: "⇄4", W6: "+6", W10: "+10", WC: "🎯" };
-const face = (c: string) => FACE[cardVal(c)] ?? cardVal(c);
 const WILD_NAME: Record<string, string> = { W: "wild", W4: "wild draw four", WR4: "wild reverse draw four", W6: "wild draw six", W10: "wild draw ten", WC: "colour roulette" };
 const VAL_NAME: Record<string, string> = { S: "skip", R: "reverse", "+": "draw two", "+2": "draw two", "+4": "draw four", A: "skip everyone", D: "discard all" };
+/* Flat, minimal cards: solid colour, thin inner frame, big centre mark and a small corner index. */
+const FACE: Record<string, string> = { S: "⊘", R: "⇄", "+": "+2", A: "»", D: "≡", W: "", W4: "+4", WR4: "⇄+4", W6: "+6", W10: "+10", WC: "?" };
+const face = (c: string) => FACE[cardVal(c)] ?? cardVal(c);
+const WILD_RING = "conic-gradient(#e5544a 0 25%, #f0b93c 0 50%, #45a66a 0 75%, #4a86d8 0)";
 function Card({ c, onClick, disabled, small, className = "", style }: { c: string; onClick?: () => void; disabled?: boolean; small?: boolean; className?: string; style?: React.CSSProperties }) {
-  const wild = c[0] === "W";
+  const wild = c[0] === "W", dark = c === "W6" || c === "W10", f = face(c);
   return (
     <button
       onClick={onClick}
       disabled={disabled}
       aria-label={wild ? WILD_NAME[c] : `${COLOR_NAME[c[0]]} ${VAL_NAME[cardVal(c)] ?? cardVal(c)}`}
-      className={`grid shrink-0 place-items-center rounded-lg border-2 border-white/90 font-bold text-white shadow-md transition-transform duration-150 ${small ? "h-14 w-10 text-base" : "h-20 w-14 text-xl"} disabled:cursor-default ${className}`}
-      style={{ background: c === "W6" || c === "W10" ? "radial-gradient(#5a1018, #14050a)" : wild ? "conic-gradient(#d9453b 0 25%, #e8b830 0 50%, #3f9e5a 0 75%, #3f7fd0 0)" : CARD_BG[c[0]], color: c === "W6" || c === "W10" ? "#ff5a5a" : undefined, textShadow: "0 1px 2px #0008", ...style }}
+      className={`relative grid shrink-0 place-items-center overflow-hidden rounded-[10px] font-semibold text-white shadow-[0_4px_12px_rgba(0,0,0,.35)] transition-transform duration-150 disabled:cursor-default ${small ? "h-[60px] w-[42px]" : "h-20 w-14"} ${className}`}
+      style={{ background: dark ? "#5b1622" : wild ? "#232136" : CARD_BG[c[0]], ...style }}
     >
-      {face(c)}
+      <span className="absolute inset-[3px] rounded-[7px] border border-white/25" />
+      {wild && <span className={`absolute rounded-full ${f ? "top-[16%] size-[40%]" : "size-[58%]"}`} style={{ background: WILD_RING }} />}
+      {f && <span className={`relative leading-none ${wild && !dark ? "mt-[55%] text-xs" : f.length > 1 ? (small ? "text-sm" : "text-lg") : small ? "text-xl" : "text-[26px]"}`}>{f}</span>}
+      {!wild && <span className="absolute top-[5px] left-[6px] text-[8px] leading-none text-white/80">{f}</span>}
     </button>
   );
 }
+/** Face-down card: indigo with a faint diagonal weave. */
+const CardBack = ({ className = "", style }: { className?: string; style?: React.CSSProperties }) => (
+  <span className={`block rounded-[10px] bg-[#3a3566] bg-[repeating-linear-gradient(45deg,rgba(255,255,255,.05)_0_3px,transparent_3px_7px)] shadow-[0_4px_12px_rgba(0,0,0,.35)] ring-1 ring-white/15 ${className}`} style={style} />
+);
+const TURN_SECONDS = 30; // keep in step with TURN_MS in lib/db.ts
 const TILT = [-9, 6, -3, 11, -6, 3]; // fixed tilts for the cards under the top one, so the pile doesn't jitter
-function CardsBoard({ s, seat, t, name, move, mercy }: BoardProps & { mercy?: boolean }) {
+function CardsBoard({ s, seat, t, name, move, mercy, users, bubbles }: BoardProps & { mercy?: boolean }) {
   const hand = s.hand as string[], top = s.top as string, under = (s.under as string[]) ?? [], color = s.color as string, counts = s.counts as number[];
   const pending = (s.pending as number) ?? 0, uncalled = (s.uncalled as number) ?? -1, played = s.played as number;
   const lastDraw = (s.lastDraw as number) ?? 0, out = (s.out as boolean[]) ?? [];
@@ -426,44 +439,67 @@ function CardsBoard({ s, seat, t, name, move, mercy }: BoardProps & { mercy?: bo
   ].filter(Boolean).join(" · ");
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap justify-center gap-2 text-xs">
-        {counts.map((n, i) => (
-          <span key={i} className={`rounded-full border-[1.5px] px-2.5 py-1 transition-colors ${out[i] ? "border-line text-cream/30 line-through" : s.turn === i && !s.over ? "border-cream bg-cream/10" : "border-line text-cream/60"}`}>
-            {out[i] ? `💀 ${name(t.players[i])}` : <>{name(t.players[i])} · <span className={mercy && n >= MERCY_OUT - 5 ? "font-semibold text-red-400" : ""}>{n} card{n === 1 ? "" : "s"}</span></>}
-            {n === 1 && !s.over && !out[i] && uncalled !== i ? " · 🔔" : ""}
-          </span>
-        ))}
-      </div>
-      <div className="relative flex items-center justify-center gap-6 rounded-xl bg-[radial-gradient(#2d6b48,#1d4a31)] py-5">
-        <button
-          disabled={!mine}
-          onClick={() => play({ op: "draw" })}
-          className="group text-center text-[11px] text-cream/70 disabled:cursor-default"
-          aria-label={pending ? `Take ${pending} cards` : "Draw a card"}
-        >
-          <span className="relative block h-20 w-14">
-            {[2, 1, 0].map((k) => (
-              <span key={k} className="absolute inset-0 rounded-lg border-2 border-white/80 bg-[repeating-linear-gradient(45deg,#1d1d24_0_4px,#2b2b36_4px_8px)] shadow" style={{ transform: `translate(${k * 2}px, ${-k * 2}px)` }} />
-            ))}
-            <span className="absolute inset-0 grid place-items-center font-mono text-lg text-cream group-enabled:group-hover:-translate-y-1">{s.deck as number}</span>
-          </span>
-          deck
-        </button>
-        <div className="text-center text-[11px] text-cream/70">
-          <span className="relative block h-20 w-14">
-            {under.map((c, k) => (
-              <Card key={`u${played - 1 - under.length + k}`} c={c} disabled className="absolute inset-0" style={{ transform: `rotate(${TILT[(played - 1 - under.length + k) % TILT.length]}deg)` }} />
-            ))}
-            <Card key={`t${played}`} c={top} disabled className="card-in absolute inset-0" style={{ "--r": `${TILT[(played - 1) % TILT.length]}deg`, transform: `rotate(var(--r))` } as React.CSSProperties} />
-          </span>
-          <span className="mt-1 inline-flex items-center gap-1">
-            <i className="size-2.5 rounded-full" style={{ background: CARD_BG[color] }} /> {COLOR_NAME[color]} · {(s.dir as number) === 1 ? "↻" : "↺"}
-          </span>
+      {/* minimal poker table: a flat indigo racetrack, everyone seated round it, you at the bottom */}
+      <div className="relative mx-auto mt-10 aspect-[16/10] w-full max-w-[44rem]">
+        <div className="absolute inset-[12%_8%] rounded-full bg-[#24223f] shadow-[0_24px_48px_rgba(0,0,0,.45),inset_0_0_0_1px_rgba(255,255,255,.07)]">
+          <div className="absolute inset-[6%] rounded-full border border-white/[.07] bg-[radial-gradient(ellipse_at_center,#312e57,#24223f_75%)]" />
+          <div className="absolute inset-0 flex items-center justify-center gap-5">
+            <button
+              disabled={!mine}
+              onClick={() => play({ op: "draw" })}
+              className="group text-center text-[11px] text-white/50 disabled:cursor-default"
+              aria-label={pending ? `Take ${pending} cards` : "Draw a card"}
+            >
+              <span className="relative block h-20 w-14 group-enabled:group-hover:-translate-y-1">
+                {[2, 1, 0].map((k) => (
+                  <CardBack key={k} className="absolute inset-0" style={{ transform: `translate(${k * 2}px, ${-k * 2}px)` }} />
+                ))}
+              </span>
+              <span className="mt-1.5 block">{s.deck as number} left</span>
+            </button>
+            <div className="text-center text-[11px] text-white/60">
+              <span className="relative block h-20 w-14">
+                {under.map((c, k) => (
+                  <Card key={`u${played - 1 - under.length + k}`} c={c} disabled className="absolute inset-0" style={{ transform: `rotate(${TILT[(played - 1 - under.length + k) % TILT.length]}deg)` }} />
+                ))}
+                <Card key={`t${played}`} c={top} disabled className="card-in absolute inset-0" style={{ "--r": `${TILT[(played - 1) % TILT.length]}deg`, transform: `rotate(var(--r))` } as React.CSSProperties} />
+              </span>
+              <span className="mt-1.5 inline-flex items-center gap-1.5 rounded-full bg-black/25 px-2 py-0.5">
+                <i className="size-2 rounded-full" style={{ background: CARD_BG[color] }} /> {COLOR_NAME[color]} {(s.dir as number) === 1 ? "↻" : "↺"}
+              </span>
+            </div>
+          </div>
+          {pending > 0 && !s.over && (
+            <div key={pending} className="card-in absolute top-[16%] right-[20%] rounded-full bg-[#e5544a] px-2.5 py-0.5 text-sm font-semibold text-white shadow-lg">+{pending}</div>
+          )}
+          {lastText && <div className="absolute bottom-[10%] left-1/2 max-w-[75%] -translate-x-1/2 truncate text-[11px] whitespace-nowrap text-white/45">{lastText}</div>}
         </div>
-        {pending > 0 && !s.over && (
-          <div key={pending} className="card-in absolute top-2 right-3 rounded-full bg-red-600 px-2.5 py-1 font-mono text-sm font-bold text-white shadow">+{pending}</div>
-        )}
-        {lastText && <div className="absolute bottom-1.5 left-1/2 max-w-[95%] -translate-x-1/2 truncate text-[11px] whitespace-nowrap text-cream/60">{lastText}</div>}
+        {counts.map((n, i) => {
+          // seat i sits at an angle around the table; start from me (bottom) and go round
+          const k = (i - Math.max(seat, 0) + counts.length) % counts.length, a = Math.PI / 2 + (k * 2 * Math.PI) / counts.length;
+          const id = t.players[i], turn = s.turn === i && !s.over, said = bubbles?.[id];
+          const won = s.over && (s.winners as number[]).includes(i), danger = mercy && n >= MERCY_OUT - 5;
+          const badge = out[i] ? ["OUT", "bg-white/10 text-white/50"] : won ? ["WINNER", "bg-[#f0b93c] text-[#1c1b2e]"] : n === 1 && uncalled !== i ? ["LAST CARD", "bg-[#8b7cf6] text-white"] : null;
+          // turn timer: a ring round the avatar that runs down, red in the last 10 seconds
+          const ring = turn && t.left != null ? `conic-gradient(${t.left <= 10 ? "#ef5b5b" : "#8b7cf6"} ${(t.left / TURN_SECONDS) * 360}deg, rgba(255,255,255,.08) 0)` : turn ? "#8b7cf6" : "rgba(255,255,255,.08)";
+          return (
+            <div key={id} className="absolute flex w-28 -translate-x-1/2 -translate-y-1/2 flex-col items-center text-center" style={{ left: `${50 + 46 * Math.cos(a)}%`, top: `${50 + 44 * Math.sin(a)}%` }}>
+              {said && emoteOf(said) ? <Emote key={said} name={emoteOf(said)!} size={44} className="card-in absolute bottom-full mb-0.5 drop-shadow-lg" /> : said && <div key={said} className="card-in absolute bottom-full mb-1 max-w-36 rounded-xl rounded-bl-sm bg-white px-2 py-1 text-xs font-medium break-words text-[#1c1b2e] shadow-lg">{said}</div>}
+              <span role={turn && t.left != null ? "timer" : undefined} aria-label={turn && t.left != null ? `${t.left} seconds left` : undefined} className={`relative grid size-14 place-items-center rounded-full ${out[i] ? "opacity-40 grayscale" : ""} ${turn ? "shadow-[0_0_24px_rgba(139,124,246,.45)]" : ""}`} style={{ background: ring }}>
+                <span className="grid size-[50px] justify-items-center overflow-hidden rounded-full bg-[#1c1b2e]">
+                  {/* their office sprite (char + outfit), cropped to head and shoulders */}
+                  <span className="-mt-1"><CharFace char={charFor(users?.[id] ?? { id, name: "" })} outfit={users?.[id]?.outfit} scale={2} /></span>
+                </span>
+                {turn && t.left != null && <span className={`absolute -right-1 -bottom-1 min-w-5 rounded-full px-1 text-[10px] leading-4 font-semibold text-white ${t.left <= 10 ? "bg-[#ef5b5b]" : "bg-[#8b7cf6]"}`}>{t.left}</span>}
+              </span>
+              <span className={`mt-1.5 inline-flex max-w-full items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] ${turn ? "bg-white font-semibold text-[#1c1b2e]" : "bg-[#1c1b2e]/90 text-white/80"}`}>
+                <span className={`truncate ${out[i] ? "line-through" : ""}`}>{name(id)}</span>
+                {!out[i] && <span className={danger ? "font-semibold text-[#ef5b5b]" : turn ? "text-[#1c1b2e]/50" : "text-white/40"}>{n}</span>}
+              </span>
+              {badge && <span className={`mt-1 rounded-full px-1.5 text-[9px] leading-4 font-semibold tracking-wider ${badge[1]}`}>{badge[0]}</span>}
+            </div>
+          );
+        })}
       </div>
       {uncalled >= 0 && !s.over && (
         <div className="flex justify-center">

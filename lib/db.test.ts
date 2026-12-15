@@ -183,5 +183,26 @@ assert.equal(us.find((u: any) => u.id === b.id).pet, undefined);
 
 // radio: bad links rejected before any network call; "ended" only advances the current song
 await assert.rejects(db.radio(a.token, { op: "add", url: "https://example.com" }), /YouTube link/);
+// turn timer (card games): a turn left past TURN_MS is played for them (draw 1), and the clock restarts
+const realNow = Date.now;
+let clock = realNow();
+Date.now = () => clock;
+db.table(a.token, { op: "create", game: "cards" });
+const tid = (db.snapshot(a.token, 0) as any).tables.at(-1).id;
+db.table(b.token, { op: "join", id: tid });
+db.table(a.token, { op: "start", id: tid });
+const tv = () => (db.snapshot(a.token, 0) as any).tables.find((t: any) => t.id === tid);
+const late = tv().state.turn;
+assert.equal(tv().left, 30, "fresh turn shows the full clock");
+clock += 10_000;
+assert.equal(tv().left, 20);
+assert.equal(tv().state.turn, late, "not timed out yet");
+clock += db.TURN_MS;
+const t1 = tv();
+assert.equal(t1.state.turn, 1 - late, "timed-out turn passes on");
+assert.equal(t1.state.counts[late], 8, "timed-out player drew one");
+assert.equal(t1.left, 30, "clock restarts for the next player");
+Date.now = realNow;
+
 fs.rmSync(dir, { recursive: true });
 console.log("db ok");
