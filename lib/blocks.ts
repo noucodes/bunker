@@ -14,7 +14,7 @@ const SHAPES = [
   ["X..", "XXX", "..."],
   ["..X", "XXX", "..."],
 ];
-export const COLORS = ["", "#4fc1c1", "#e5c04a", "#b07be0", "#5ec46a", "#e0564c", "#5b9bd5", "#e69545"];
+export const COLORS = ["", "#4fc1c1", "#f0b93c", "#8b7cf6", "#45a66a", "#e5544a", "#4a86d8", "#e69545"];
 
 export const empty = (): Board => Array(BW * BH).fill(0);
 export function spawn(kind: number): Piece {

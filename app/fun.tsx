@@ -5,8 +5,10 @@
 import { useEffect, useRef, useState } from "react";
 import { COLS, type Game } from "@/lib/arcade";
 import { STATIONS } from "@/lib/stations";
+import type { Outfit } from "@/lib/outfits";
+import { Face } from "./tables";
 
-type U = { id: string; name: string; wins?: number };
+type U = { id: string; name: string; wins?: number; char?: string; outfit?: Outfit };
 type Call = (body: Record<string, unknown>) => Promise<unknown>;
 export type RadioState = { queue: { yt: string; title: string; by: string; dur?: number }[]; startedAt: number; station?: string };
 
@@ -63,7 +65,7 @@ export function Pet({ kind, owner }: { kind: string; owner: { x: number; y: numb
 
 /* ---------- arcade ---------- */
 
-const PIECE = ["", "#e0564c", "#e5c04a"]; // first player red, second yellow
+const PIECE = ["", "#e5544a", "#f0b93c"]; // first player red, second yellow
 
 export function Arcade({ open, onClose, games, me, users, call }: { open: boolean; onClose: () => void; games: Game[]; me: string; users: Record<string, U>; call: Call }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -103,14 +105,18 @@ export function Arcade({ open, onClose, games, me, users, call }: { open: boolea
           {mine ? (
             <>
               <div className="flex items-center justify-between text-sm">
-                <span className="flex items-center gap-1.5">
-                  <i className="inline-block size-3 rounded-full" style={{ background: PIECE[1] }} /> {name(mine.p[0])}
-                  <span className="text-cream/40">vs</span>
-                  <i className="inline-block size-3 rounded-full" style={{ background: PIECE[2] }} /> {mine.p[1] ? name(mine.p[1]) : "?"}
+                <span className="flex items-center gap-2">
+                  {[0, 1].map((k) => (
+                    <span key={k} className="flex items-center gap-1.5">
+                      {k === 1 && <span className="mr-1 text-cream/40">vs</span>}
+                      {mine.p[k] ? <Face id={mine.p[k]!} users={users} turn={!!mine.p[1] && mine.winner === -1 && mine.turn === k} size={36} /> : <span className="grid size-9 place-items-center rounded-full bg-[#24223f] text-cream/40">?</span>}
+                      <span className="flex items-center gap-1"><i className="inline-block size-2.5 rounded-full" style={{ background: PIECE[k + 1] }} />{mine.p[k] ? name(mine.p[k]) : "…"}</span>
+                    </span>
+                  ))}
                 </span>
                 <span role="status" className={`font-semibold ${myTurn ? "text-cream" : "text-cream/60"}`}>{status}</span>
               </div>
-              <div className="grid grid-cols-7 gap-1 rounded-xl bg-[#2c3e66] p-2" role="grid" aria-label="Connect Four board">
+              <div className="grid grid-cols-7 gap-1.5 rounded-3xl bg-[#24223f] p-3 shadow-[0_24px_48px_rgba(0,0,0,.45),inset_0_0_0_1px_rgba(255,255,255,.07)]" role="grid" aria-label="Connect Four board">
                 {mine.board.map((v, i) => (
                   <button
                     key={i}
@@ -118,7 +124,7 @@ export function Arcade({ open, onClose, games, me, users, call }: { open: boolea
                     onClick={() => act({ op: "drop", id: mine.id, col: i % COLS })}
                     aria-label={`Column ${(i % COLS) + 1}`}
                     className={`aspect-square rounded-full border-2 ${mine.line.includes(i) ? "border-white" : "border-transparent"} enabled:hover:brightness-125`}
-                    style={{ background: PIECE[v] || "#151a26" }}
+                    style={{ background: PIECE[v] || "#1c1b2e", boxShadow: v ? "inset 0 -3px 0 rgba(0,0,0,.25), inset 0 0 0 3px rgba(255,255,255,.2)" : "inset 0 3px 0 rgba(0,0,0,.35)" }}
                   />
                 ))}
               </div>
@@ -327,10 +333,10 @@ export function Radio({ radio, skew, users, call, open, setOpen }: { radio: Radi
         onClick={() => setOpen(!open)}
         aria-expanded={open}
         aria-label={`Office radio: ${label}`}
-        className={`flex max-w-56 items-center gap-2 rounded-lg border-[1.5px] px-3 py-1.5 text-sm ${audible ? "border-cream/70" : "border-line"} hover:border-cream/60`}
+        className={`flex max-w-56 shrink-0 items-center gap-2 rounded-lg border-[1.5px] px-2 py-1.5 text-sm md:px-3 ${audible ? "border-cream/70" : "border-line"} hover:border-cream/60`}
       >
         {audible ? <Eq /> : <span aria-hidden>{on ? "📻" : "🔇"}</span>}
-        <span className="truncate">{label}</span>
+        <span className="hidden truncate md:inline">{label}</span>
       </button>
       <audio ref={audio} onError={retry} onEnded={retry} preload="none" />
       <div

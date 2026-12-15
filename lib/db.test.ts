@@ -62,7 +62,7 @@ db.updateLook(a.token, { char: "bob", outfit: { hat: "santa", shirt: "red", pant
 assert.throws(() => db.updateLook(a.token, { char: "../x" }), /character/);
 db.updateUser(a.token, { name: "Bek", avatar: "bunny" }); // profile edit must not reset the look
 const bek = (db.snapshot(a.token, 0) as any).users.find((u: any) => u.id === a.id);
-assert.deepEqual(bek.outfit, { hat: "santa", shirt: "red", pants: "original", shoes: "gold" }, "unknown outfit values dropped");
+assert.deepEqual(bek.outfit, { hat: "santa", shirt: "red", pants: "original", shoes: "gold", hair: "original", skin: "original" }, "unknown outfit values dropped");
 assert.equal(bek.char, "bob");
 db.move(a.token, { x: 50.6, y: -9, d: 9, moving: true });
 const before = s.rev;

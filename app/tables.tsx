@@ -13,8 +13,8 @@ type Call = (body: Record<string, unknown>) => Promise<unknown>;
 type S = { turn: number; over: boolean; winners: number[] } & Record<string, unknown>;
 export type TableView = { id: number; game: string; host: string; players: string[]; gone: string[]; started: boolean; left?: number | null; state: S | null };
 
-export const SEAT_COLORS = ["#e0564c", "#5b9bd5", "#e5c04a", "#5ec46a", "#dc77a2", "#b07be0", "#e69545", "#4fc1c1", "#a0a0a0", "#ffffff", "#8fd14f", "#f08080"];
-const btn = "rounded-lg bg-cream px-4 py-2 text-sm font-semibold text-ink hover:bg-white disabled:opacity-40";
+export const SEAT_COLORS = ["#e5544a", "#4a86d8", "#f0b93c", "#45a66a", "#dc77a2", "#b07be0", "#e69545", "#4fc1c1", "#a0a0a0", "#ffffff", "#8fd14f", "#f08080"];
+const btn = "shrink-0 whitespace-nowrap rounded-lg bg-cream px-4 py-2 text-sm font-semibold text-ink hover:bg-white disabled:opacity-40";
 const ghost = "rounded-lg border-[1.5px] border-line px-4 py-2 text-sm hover:border-cream/60 disabled:opacity-40";
 
 /** The table this member sits at for a game (running or just finished), if any. */
@@ -146,10 +146,10 @@ export function GameDialog({ game, onClose, onSwitch, tables, me, users, call, c
             ) : !s ? (
               <>
                 <h3 className="font-mono text-[11px] tracking-widest text-cream/45 uppercase">At the table · {t.players.length}/{def.max}</h3>
-                <ul className="space-y-1 text-sm">
-                  {t.players.map((id, i) => (
-                    <li key={id} className="flex items-center gap-2">
-                      <i className="size-3 rounded-full" style={{ background: SEAT_COLORS[i] }} /> {name(id)} {id === t.host && <span className="text-xs text-cream/45">host</span>}
+                <ul className="flex flex-wrap gap-2 text-sm">
+                  {t.players.map((id) => (
+                    <li key={id} className="flex items-center gap-2 rounded-2xl bg-[#24223f] py-1.5 pr-3 pl-1.5">
+                      <Face id={id} users={users} size={38} /> {name(id)} {id === t.host && <span className="text-xs text-cream/45">host</span>}
                     </li>
                   ))}
                 </ul>
@@ -164,14 +164,7 @@ export function GameDialog({ game, onClose, onSwitch, tables, me, users, call, c
             ) : (
               <>
                 <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
-                  <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                    {t.players.map((id, i) => (
-                      <span key={id} className={`flex items-center gap-1.5 ${s.turn === i && !s.over ? "font-semibold" : "text-cream/60"} ${t.gone.includes(id) ? "line-through" : ""}`}>
-                        <i className="size-3 rounded-full" style={{ background: SEAT_COLORS[i] }} /> {name(id)}
-                      </span>
-                    ))}
-                  </span>
-                  <span role="status" className={`font-semibold ${needsMe(t, me) || (s.over && s.winners.includes(seat)) ? "text-cream" : "text-cream/60"}`}>{status}</span>
+<span role="status" className={`font-semibold ${needsMe(t, me) || (s.over && s.winners.includes(seat)) ? "text-cream" : "text-cream/60"}`}>{status}</span>
                 </div>
                 <Board game={game} s={s} seat={seat} t={t} name={name} users={users} bubbles={bubbles} move={(m) => act({ op: "move", id: t.id, move: m })} />
                 <div className="flex justify-end gap-2">
@@ -220,26 +213,110 @@ function Board(p: BoardProps) {
   return null;
 }
 
+/* ---------- shared look (same as Last Card): indigo table, flat colours, sprite seats ---------- */
+
+const FELT = "rounded-3xl bg-[#24223f] p-3 shadow-[0_24px_48px_rgba(0,0,0,.45),inset_0_0_0_1px_rgba(255,255,255,.07)]";
+const RED = "#e5544a", YELLOW = "#f0b93c", GREEN = "#45a66a", BLUE = "#4a86d8", ACCENT = "#8b7cf6", INK = "#1c1b2e";
+const TXT = "︎"; // keeps ♟ ♚ etc. as text glyphs, not emoji
+
+const FACE_Y = 17; // art pixel row of the middle of the head in a 16x32 character frame
+/** Round sprite face with the turn ring (and turn timer when the game has one). */
+export function Face({ id, users, turn, left, dim, size = 56 }: { id: string; users?: Record<string, U>; turn?: boolean; left?: number | null; dim?: boolean; size?: number }) {
+  const zoom = Math.max(2, Math.round(size / 14));
+  const ring = turn && left != null ? `conic-gradient(${left <= 10 ? "#ef5b5b" : ACCENT} ${(left / TURN_SECONDS) * 360}deg, rgba(255,255,255,.08) 0)` : turn ? ACCENT : "rgba(255,255,255,.08)";
+  return (
+    <span
+      role={turn && left != null ? "timer" : undefined}
+      aria-label={turn && left != null ? `${left} seconds left` : undefined}
+      className={`relative grid shrink-0 place-items-center rounded-full ${dim ? "opacity-40 grayscale" : ""} ${turn ? "shadow-[0_0_24px_rgba(139,124,246,.45)]" : ""}`}
+      style={{ background: ring, width: size, height: size }}
+    >
+      <span className="relative overflow-hidden rounded-full bg-[#1c1b2e]" style={{ width: size - 6, height: size - 6 }}>
+        {/* their office sprite (char + outfit), zoomed so the head fills the circle; whole-number scale keeps the pixels crisp */}
+        <span className="absolute left-1/2 -translate-x-1/2" style={{ top: (size - 6) / 2 - FACE_Y * zoom }}><CharFace char={charFor(users?.[id] ?? { id, name: "" })} outfit={users?.[id]?.outfit} scale={zoom} /></span>
+      </span>
+      {turn && left != null && <span className={`absolute -right-1 -bottom-1 min-w-5 rounded-full px-1 text-center text-[10px] leading-4 font-semibold text-white ${left <= 10 ? "bg-[#ef5b5b]" : "bg-[#8b7cf6]"}`}>{left}</span>}
+    </span>
+  );
+}
+/** What someone just said in chat, as a sticker or a speech bubble. */
+const Said = ({ said, className = "" }: { said: string; className?: string }) =>
+  emoteOf(said) ? (
+    <Emote key={said} name={emoteOf(said)!} size={44} className={`card-in drop-shadow-lg ${className}`} />
+  ) : (
+    <div key={said} className={`card-in w-max max-w-36 rounded-xl rounded-bl-sm bg-white px-2 py-1 text-xs font-medium break-words text-[#1c1b2e] shadow-lg ${className}`}>{said}</div>
+  );
+const Pill = ({ children, className }: { children: React.ReactNode; className: string }) => <span className={`rounded-full px-1.5 text-[9px] leading-4 font-semibold tracking-wider ${className}`}>{children}</span>;
+
+/** One player beside a board: face, name, a line about them, and whose move it is. */
+function PlayerBar({ t, s, i, seat, name, users, bubbles, sub, compact }: BoardProps & { i: number; sub?: React.ReactNode; compact?: boolean }) {
+  const id = t.players[i], turn = !s.over && s.turn === i, won = s.over && s.winners.includes(i), said = bubbles?.[id];
+  return (
+    <div className="flex min-w-0 items-center gap-3">
+      <Face id={id} users={users} turn={turn} left={turn ? t.left : null} dim={t.gone.includes(id)} size={46} />
+      <div className="min-w-0">
+        <div className={`flex items-center gap-1.5 truncate text-sm font-semibold ${turn ? "text-white" : "text-white/70"}`}>
+          {name(id)} {won && <Pill className="bg-[#f0b93c] text-[#1c1b2e]">WINNER</Pill>}
+        </div>
+        {sub && <div className="text-[11px] text-white/45">{sub}</div>}
+      </div>
+      {said && <Said said={said} className="relative" />}
+      {turn && !compact && <span className="ml-auto shrink-0 rounded-full bg-[#8b7cf6] px-2.5 py-0.5 text-[11px] font-semibold text-white">{i === seat ? "Your move" : "Thinking…"}</span>}
+    </div>
+  );
+}
+/** Two-player board: them on top, the board on the table, you underneath. */
+function Duel(p: BoardProps & { sub: (i: number) => React.ReactNode; children: React.ReactNode }) {
+  const me = Math.max(p.seat, 0);
+  return (
+    <div className="mx-auto w-full max-w-[25rem] space-y-3">
+      <PlayerBar {...p} i={1 - me} sub={p.sub(1 - me)} />
+      <div className={FELT}>{p.children}</div>
+      <PlayerBar {...p} i={me} sub={p.sub(me)} />
+    </div>
+  );
+}
+
 /* ---------- tic-tac-toe ---------- */
 
-function TttBoard({ s, seat, move }: BoardProps) {
-  const st = s as unknown as TTT;
-  const mine = !st.over && st.turn === seat;
+const TTT_LINES = [[0, 1, 2], [3, 4, 5], [6, 7, 8], [0, 3, 6], [1, 4, 7], [2, 5, 8], [0, 4, 8], [2, 4, 6]];
+const MARK = ["", "✕", "○"], MARK_COLOR = ["", RED, BLUE];
+/** X and O drawn the same size and weight (the text glyphs don't match). */
+const Mark = ({ v, className = "" }: { v: number; className?: string }) => (
+  <svg viewBox="0 0 10 10" className={`size-[55%] ${className}`} fill="none" stroke={MARK_COLOR[v]} strokeWidth="1.6" strokeLinecap="round" aria-hidden>
+    {v === 1 ? <path d="M2 2 8 8M8 2 2 8" /> : <circle cx="5" cy="5" r="3.2" />}
+  </svg>
+);
+function TttBoard(p: BoardProps) {
+  const st = p.s as unknown as TTT;
+  const mine = !st.over && st.turn === p.seat;
+  const win = TTT_LINES.find((l) => st.board[l[0]] && l.every((i) => st.board[i] === st.board[l[0]])) ?? [];
   return (
-    <div className="mx-auto grid w-60 grid-cols-3 gap-1.5">
-      {st.board.map((v, i) => (
-        <button key={i} disabled={!mine || !!v} onClick={() => move({ i })} aria-label={`Square ${i + 1}`} className="grid aspect-square place-items-center rounded-lg bg-ink text-4xl font-bold enabled:hover:bg-cream/10" style={{ color: SEAT_COLORS[v - 1] }}>
-          {v === 1 ? "✕" : v === 2 ? "○" : ""}
-        </button>
-      ))}
-    </div>
+    <Duel {...p} sub={(i) => <span className="inline-flex items-center gap-1"><Mark v={i + 1} className="!size-3" /> plays {i ? "O" : "X"}</span>}>
+      <div className="grid grid-cols-3 gap-2">
+        {st.board.map((v, i) => (
+          <button
+            key={i}
+            disabled={!mine || !!v}
+            onClick={() => p.move({ i })}
+            aria-label={`Square ${i + 1}${v ? ` ${MARK[v]}` : ""}`}
+            className={`group grid aspect-square place-items-center rounded-2xl shadow-[inset_0_-4px_0_rgba(0,0,0,.25)] transition-colors enabled:hover:bg-[#3a3666] ${win.includes(i) ? "bg-[#4a4580]" : "bg-[#312e57]"}`}
+          >
+            {v ? <Mark v={v} className="card-in" /> : mine && <Mark v={p.seat + 1} className="opacity-0 group-hover:opacity-25" />}
+          </button>
+        ))}
+      </div>
+    </Duel>
   );
 }
 
 /* ---------- chess ---------- */
 
 const GLYPH: Record<string, string> = { k: "♚", q: "♛", r: "♜", b: "♝", n: "♞", p: "♟" };
-function ChessBoard({ s, seat, move }: BoardProps) {
+const LIGHT = "#e4e1f6", DARK = "#7d76c2"; // board squares, shared with dama
+const PIECE_VAL: Record<string, number> = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
+function ChessBoard(p: BoardProps) {
+  const { s, seat, move } = p;
   const fen = s.fen as string;
   const last = (s.last as string[]) ?? [];
   const [sel, setSel] = useState<string | null>(null);
@@ -252,53 +329,73 @@ function ChessBoard({ s, seat, move }: BoardProps) {
   const castleVia = (sq: string) => legal.find((m) => m.to[1] === sq[1] && ((m.flags.includes("k") && sq[0] === "h") || (m.flags.includes("q") && sq[0] === "a")));
   const rows = c.board(); // rank 8 first
   const order = seat === 1 ? [...rows].reverse().map((r) => [...r].reverse()) : rows; // your pieces at the bottom
+  // material each side has taken, for the line under each name
+  const left = { w: 0, b: 0 };
+  for (const cell of rows.flat()) if (cell) left[cell.color] += PIECE_VAL[cell.type];
+  const sub = (i: number) => {
+    const lead = i === 0 ? left.w - left.b : left.b - left.w;
+    return <>{i === 0 ? "White" : "Black"}{lead > 0 && <span className="ml-1.5 text-white/70">+{lead}</span>}{c.inCheck() && !s.over && s.turn === i && <span className="ml-1.5 font-semibold text-[#ef5b5b]">check</span>}</>;
+  };
   return (
-    <div className="mx-auto grid aspect-square w-full max-w-[22rem] grid-cols-8 overflow-hidden rounded-lg border-[1.5px] border-line">
-      {order.flat().map((cell, k) => {
-        const r = Math.floor(k / 8), f = k % 8;
-        const file = seat === 1 ? 7 - f : f, rank = seat === 1 ? r + 1 : 8 - r;
-        const name = "abcdefgh"[file] + rank;
-        const dark = (file + rank) % 2 === 1; // a1 is dark
-        const castle = castleVia(name);
-        const isTarget = targets.includes(name) || !!castle;
-        return (
-          <button
-            key={name}
-            aria-label={`${name}${cell ? ` ${cell.color === "w" ? "white" : "black"} ${cell.type}` : ""}`}
-            onClick={() => {
-              if (!mine) return;
-              if (sel && isTarget) return setSel(null), move({ from: sel, to: castle?.to ?? name });
-              setSel(cell?.color === color ? name : null);
-            }}
-            className="relative grid aspect-square place-items-center text-[min(7vw,2.1rem)] leading-none"
-            style={{ background: sel === name ? "#e5c04a" : last.includes(name) ? (dark ? "#a98a4f" : "#d9c38a") : dark ? "#8b6a48" : "#ead8b5" }}
-          >
-            {cell && <span style={{ color: cell.color === "w" ? "#fff" : "#1d1d24", textShadow: cell.color === "w" ? "0 0 2px #000, 0 0 1px #000" : "0 0 1px #fff8" }}>{GLYPH[cell.type]}</span>}
-            {isTarget && <span className={`absolute rounded-full bg-ink/40 ${cell ? "inset-1 border-4 border-ink/40 bg-transparent" : "size-3"}`} />}
-          </button>
-        );
-      })}
-    </div>
+    <Duel {...p} sub={sub}>
+      <div className="grid aspect-square grid-cols-8 overflow-hidden rounded-2xl">
+        {order.flat().map((cell, k) => {
+          const r = Math.floor(k / 8), f = k % 8;
+          const file = seat === 1 ? 7 - f : f, rank = seat === 1 ? r + 1 : 8 - r;
+          const name = "abcdefgh"[file] + rank;
+          const dark = (file + rank) % 2 === 1; // a1 is dark
+          const castle = castleVia(name);
+          const isTarget = targets.includes(name) || !!castle;
+          return (
+            <button
+              key={name}
+              aria-label={`${name}${cell ? ` ${cell.color === "w" ? "white" : "black"} ${cell.type}` : ""}`}
+              onClick={() => {
+                if (!mine) return;
+                if (sel && isTarget) return setSel(null), move({ from: sel, to: castle?.to ?? name });
+                setSel(cell?.color === color ? name : null);
+              }}
+              className="relative grid aspect-square place-items-center text-[min(7vw,2.2rem)] leading-none"
+              style={{ background: dark ? DARK : LIGHT }}
+            >
+              {(sel === name || last.includes(name)) && <span className="absolute inset-0" style={{ background: sel === name ? "rgba(240,185,60,.75)" : "rgba(240,185,60,.38)" }} />}
+              {f === 0 && <span className="absolute top-0.5 left-1 text-[9px] font-semibold" style={{ color: dark ? LIGHT : DARK }}>{rank}</span>}
+              {r === 7 && <span className="absolute right-1 bottom-0 text-[9px] font-semibold" style={{ color: dark ? LIGHT : DARK }}>{"abcdefgh"[file]}</span>}
+              {cell && (
+                <span className="relative" style={{ color: cell.color === "w" ? "#fff" : INK, textShadow: cell.color === "w" ? `0 2px 0 ${INK}, 0 0 2px ${INK}, 0 0 1px ${INK}` : "0 2px 0 rgba(0,0,0,.25), 0 0 1px rgba(255,255,255,.6)" }}>
+                  {GLYPH[cell.type] + TXT}
+                </span>
+              )}
+              {isTarget && <span className={`absolute rounded-full ${cell ? "inset-1 border-4 border-[#1c1b2e]/35" : "size-3 bg-[#1c1b2e]/35"}`} />}
+            </button>
+          );
+        })}
+      </div>
+    </Duel>
   );
 }
 
 /* ---------- dama ---------- */
 
-function DamaBoard({ s, seat, move }: BoardProps) {
-  const st = s as unknown as DamaS;
+function DamaBoard(p: BoardProps) {
+  const { seat, move } = p;
+  const st = p.s as unknown as DamaS;
   const [sel, setSel] = useState<number | null>(null);
   const mine = !st.over && st.turn === seat;
   const legal = mine ? damaLegal(st, seat) : {};
   const from = st.chain >= 0 ? st.chain : sel;
   const targets = from !== null && legal[from] ? legal[from].map((h) => h.to) : [];
   const cells = Array.from({ length: 64 }, (_, k) => (seat === 1 ? 63 - k : k)); // your side at the bottom
+  const count = (sd: number) => st.board.filter((v) => v > 0 && side(v) === sd).length;
+  const mustJump = mine && Object.values(legal).some((h) => h[0]?.cap >= 0);
   return (
-    <>
-      <div className="mx-auto grid aspect-square w-full max-w-[22rem] grid-cols-8 overflow-hidden rounded-lg border-[1.5px] border-line">
+    <Duel {...p} sub={(i) => <>{i === 0 ? "Red" : "White"} · {count(i)} pieces{mustJump && i === seat && <span className="ml-1.5 font-semibold text-[#f0b93c]">{st.chain >= 0 ? "keep jumping" : "must capture"}</span>}</>}>
+      <div className="grid aspect-square grid-cols-8 overflow-hidden rounded-2xl">
         {cells.map((i) => {
-          const p = st.board[i];
+          const v = st.board[i];
           const dark = ((i >> 3) + (i & 7)) % 2 === 1;
           const canMove = i in legal;
+          const red = side(v) === 0;
           return (
             <button
               key={i}
@@ -309,23 +406,23 @@ function DamaBoard({ s, seat, move }: BoardProps) {
                 setSel(canMove ? i : null);
               }}
               className="relative grid aspect-square place-items-center"
-              style={{ background: from === i ? "#e5c04a" : st.last?.includes(i) && dark ? "#4a4a5a" : dark ? "#2b2b33" : "#ead8b5" }}
+              style={{ background: dark ? DARK : LIGHT }}
             >
-              {p > 0 && (
+              {(from === i || (st.last?.includes(i) && dark)) && <span className="absolute inset-0" style={{ background: from === i ? "rgba(240,185,60,.75)" : "rgba(240,185,60,.35)" }} />}
+              {v > 0 && (
                 <span
-                  className={`grid size-[78%] place-items-center rounded-full border-2 text-sm font-bold ${canMove && st.chain < 0 ? "ring-2 ring-cream/40" : ""}`}
-                  style={{ background: side(p) === 0 ? SEAT_COLORS[0] : "#f1ece0", borderColor: side(p) === 0 ? "#8a2c25" : "#a09a8a", color: side(p) === 0 ? "#fff" : "#2b2b33" }}
+                  className={`relative grid size-[68%] place-items-center rounded-full text-base font-bold transition-transform ${canMove && st.chain < 0 ? "outline-2 outline-offset-2 outline-white/70" : ""} ${from === i ? "-translate-y-0.5" : ""}`}
+                  style={{ background: red ? RED : "#f4f2fc", color: red ? "#fff" : INK, boxShadow: `0 3px 0 ${red ? "#9c3029" : "#4b4590"}, inset 0 0 0 3px rgba(255,255,255,.22), inset 0 0 0 5px ${red ? "#c9463d" : "#dcd8ef"}` }}
                 >
-                  {isKing(p) ? "♛" : ""}
+                  {isKing(v) ? "♛" + TXT : ""}
                 </span>
               )}
-              {targets.includes(i) && <span className="absolute size-3 rounded-full bg-cream/60" />}
+              {targets.includes(i) && <span className="absolute size-3 rounded-full bg-white/70 shadow" />}
             </button>
           );
         })}
       </div>
-      {mine && Object.values(legal).some((h) => h[0]?.cap >= 0) && <p className="text-center text-xs text-cream/60">{st.chain >= 0 ? "Keep jumping with the same piece." : "You have to capture."}</p>}
-    </>
+    </Duel>
   );
 }
 
@@ -336,51 +433,82 @@ function cellXY(n: number) {
   const r = Math.floor((n - 1) / 10), c = (n - 1) % 10;
   return { col: r % 2 === 0 ? c : 9 - c, row: 9 - r };
 }
-function SnakesBoard({ s, seat, t, name, move }: BoardProps) {
-  const st = s as unknown as SnakeS;
+const PIPS: Record<number, number[]> = { 1: [4], 2: [0, 8], 3: [0, 4, 8], 4: [0, 2, 6, 8], 5: [0, 2, 4, 6, 8], 6: [0, 2, 3, 5, 6, 8] };
+function SnakesBoard(p: BoardProps) {
+  const { seat, t, name, move } = p;
+  const st = p.s as unknown as SnakeS;
   const mine = !st.over && st.turn === seat;
   const center = (n: number) => { const { col, row } = cellXY(n); return [col * 10 + 5, row * 10 + 5]; };
   return (
-    <>
-      <div className="relative mx-auto aspect-square w-full max-w-[22rem] overflow-hidden rounded-lg border-[1.5px] border-line">
-        <div className="grid size-full grid-cols-10">
-          {Array.from({ length: 100 }, (_, k) => {
-            const row = Math.floor(k / 10), col = k % 10;
-            const r = 9 - row, n = r * 10 + (r % 2 === 0 ? col : 9 - col) + 1;
-            return (
-              <div key={n} className="relative text-[9px] leading-none text-ink/60" style={{ background: (row + col) % 2 ? "#ead8b5" : "#f6ecd6" }}>
-                <span className="absolute top-0.5 left-0.5">{n}</span>
-              </div>
-            );
-          })}
-        </div>
-        <svg viewBox="0 0 100 100" className="pointer-events-none absolute inset-0 size-full" aria-hidden>
-          {Object.entries(JUMPS).map(([a, b]) => {
-            const [x1, y1] = center(Number(a)), [x2, y2] = center(b);
-            const up = b > Number(a);
-            return up ? (
-              <line key={a} x1={x1} y1={y1} x2={x2} y2={y2} stroke="#5ec46a" strokeWidth="2.2" strokeDasharray="1 1.4" strokeLinecap="round" />
-            ) : (
-              <path key={a} d={`M${x1} ${y1} Q${(x1 + x2) / 2 + 8} ${(y1 + y2) / 2} ${x2} ${y2}`} stroke="#e0564c" strokeWidth="1.8" fill="none" strokeLinecap="round" />
-            );
-          })}
-          {st.pos.map((n, i) => {
-            if (!n) return null;
-            const [x, y] = center(n);
-            return <circle key={i} cx={x + (i % 2) * 3 - 1.5} cy={y + (i > 1 ? 3 : 0) - 1.5} r="2.6" fill={SEAT_COLORS[i]} stroke="#1d1d24" strokeWidth="0.6" />;
-          })}
-        </svg>
+    <div className="mx-auto w-full max-w-[25rem] space-y-3">
+      <div className="grid grid-cols-2 gap-x-4 gap-y-2">
+        {t.players.map((_, i) => <PlayerBar key={i} {...p} i={i} compact sub={<span className="inline-flex items-center gap-1.5"><i className="size-2 rounded-full" style={{ background: SEAT_COLORS[i] }} />{st.pos[i] ? `square ${st.pos[i]}` : "not on the board yet"}</span>} />)}
       </div>
-      <div className="flex items-center justify-between gap-3 text-sm">
-        <span className="text-cream/60">
+      <div className={FELT}>
+        <div className="relative aspect-square overflow-hidden rounded-2xl">
+          <div className="grid size-full grid-cols-10">
+            {Array.from({ length: 100 }, (_, k) => {
+              const row = Math.floor(k / 10), col = k % 10;
+              const r = 9 - row, n = r * 10 + (r % 2 === 0 ? col : 9 - col) + 1;
+              return (
+                <div key={n} className="relative text-[8px] leading-none font-semibold text-white/30" style={{ background: n === 100 ? "#5a4a1f" : (row + col) % 2 ? "#2a274b" : "#332f5c" }}>
+                  <span className="absolute top-0.5 left-0.5">{n === 100 ? "🏁" : n}</span>
+                </div>
+              );
+            })}
+          </div>
+          <svg viewBox="0 0 100 100" className="pointer-events-none absolute inset-0 size-full" aria-hidden>
+            {Object.entries(JUMPS).map(([a, b]) => {
+              const [x1, y1] = center(Number(a)), [x2, y2] = center(b);
+              if (b > Number(a)) {
+                // ladder: two rails and rungs
+                const len = Math.hypot(x2 - x1, y2 - y1), nx = ((y1 - y2) / len) * 2.2, ny = ((x2 - x1) / len) * 2.2;
+                const rungs = Math.max(2, Math.round(len / 5));
+                return (
+                  <g key={a} stroke={GREEN} strokeWidth="1" strokeLinecap="round">
+                    <line x1={x1 + nx} y1={y1 + ny} x2={x2 + nx} y2={y2 + ny} />
+                    <line x1={x1 - nx} y1={y1 - ny} x2={x2 - nx} y2={y2 - ny} />
+                    {Array.from({ length: rungs }, (_, k) => {
+                      const f = (k + 0.5) / rungs, x = x1 + (x2 - x1) * f, y = y1 + (y2 - y1) * f;
+                      return <line key={k} x1={x + nx} y1={y + ny} x2={x - nx} y2={y - ny} strokeWidth="0.8" />;
+                    })}
+                  </g>
+                );
+              }
+              // snake: a fat curve with a head
+              const d = `M${x1} ${y1} Q${(x1 + x2) / 2 + 9} ${(y1 + y2) / 2 - 4} ${x2} ${y2}`;
+              return (
+                <g key={a} fill="none" strokeLinecap="round">
+                  <path d={d} stroke="#9c3029" strokeWidth="3.4" />
+                  <path d={d} stroke={RED} strokeWidth="2.4" />
+                  <path d={d} stroke="#f07a70" strokeWidth="0.7" strokeDasharray="1.2 2" />
+                  <circle cx={x1} cy={y1} r="2.4" fill={RED} stroke="#9c3029" strokeWidth="0.6" />
+                  <circle cx={x1 - 0.8} cy={y1 - 0.6} r="0.45" fill="#fff" />
+                  <circle cx={x1 + 0.8} cy={y1 - 0.6} r="0.45" fill="#fff" />
+                </g>
+              );
+            })}
+            {st.pos.map((n, i) => {
+              if (!n) return null;
+              const [x, y] = center(n);
+              return <circle key={i} cx={x + (i % 2) * 3.4 - 1.7} cy={y + (i > 1 ? 3.4 : 0) - 1.7} r="2.7" fill={SEAT_COLORS[i]} stroke="#fff" strokeWidth="0.7" style={{ transition: "cx .4s, cy .4s" }} />;
+            })}
+          </svg>
+        </div>
+      </div>
+      <div className="flex items-center gap-3">
+        {/* the last roll, as a die */}
+        <span className="grid size-12 shrink-0 grid-cols-3 grid-rows-3 place-items-center rounded-xl bg-white p-1.5 shadow-[0_4px_0_#a9a3c9]" aria-label={st.last ? `Rolled ${st.last.roll}` : "No roll yet"}>
+          {Array.from({ length: 9 }, (_, k) => <i key={k} className={`size-2 rounded-full ${st.last && PIPS[st.last.roll].includes(k) ? "bg-[#1c1b2e]" : ""}`} />)}
+        </span>
+        <span className="min-w-0 flex-1 text-sm text-white/60">
           {st.last
             ? `${name(t.players[st.last.seat])} rolled ${st.last.roll}: ${st.last.from || "start"} → ${st.last.to}${JUMPS[st.last.from + st.last.roll] ? (st.last.to > st.last.from + st.last.roll ? " 🪜 ladder!" : " 🐍 snake!") : st.last.to === st.last.from ? " (need an exact roll)" : ""}`
             : "Everyone starts off the board."}
         </span>
-        <button onClick={() => move({})} disabled={!mine} className={btn}>Roll 🎲</button>
+        <button onClick={() => move({})} disabled={!mine} className={btn}>Roll</button>
       </div>
-      <p className="text-xs text-cream/40">Green dotted lines are ladders (up), red curves are snakes (down).</p>
-    </>
+    </div>
   );
 }
 
@@ -395,18 +523,18 @@ const FACE: Record<string, string> = { S: "⊘", R: "⇄", "+": "+2", A: "»", D
 const face = (c: string) => FACE[cardVal(c)] ?? cardVal(c);
 const WILD_RING = "conic-gradient(#e5544a 0 25%, #f0b93c 0 50%, #45a66a 0 75%, #4a86d8 0)";
 function Card({ c, onClick, disabled, small, className = "", style }: { c: string; onClick?: () => void; disabled?: boolean; small?: boolean; className?: string; style?: React.CSSProperties }) {
-  const wild = c[0] === "W", dark = c === "W6" || c === "W10", f = face(c);
+  const wild = c[0] === "W", f = face(c);
   return (
     <button
       onClick={onClick}
       disabled={disabled}
       aria-label={wild ? WILD_NAME[c] : `${COLOR_NAME[c[0]]} ${VAL_NAME[cardVal(c)] ?? cardVal(c)}`}
       className={`${className.includes("absolute") ? "" : "relative"} grid shrink-0 place-items-center overflow-hidden rounded-[10px] font-semibold text-white shadow-[0_4px_12px_rgba(0,0,0,.35)] transition-transform duration-150 disabled:cursor-default ${small ? "h-[60px] w-[42px]" : "h-20 w-14"} ${className}`}
-      style={{ background: dark ? "#5b1622" : wild ? "#232136" : CARD_BG[c[0]], ...style }}
+      style={{ background: wild ? "#232136" : CARD_BG[c[0]], ...style }}
     >
       <span className="absolute inset-[3px] rounded-[7px] border border-white/25" />
       {wild && <span className={`absolute rounded-full ${f ? "top-[16%] size-[40%]" : "size-[58%]"}`} style={{ background: WILD_RING }} />}
-      {f && <span className={`relative leading-none ${wild && !dark ? "mt-[55%] text-xs" : f.length > 1 ? (small ? "text-sm" : "text-lg") : small ? "text-xl" : "text-[26px]"}`}>{f}</span>}
+      {f && <span className={`relative leading-none ${wild ? "mt-[55%] text-xs" : f.length > 1 ? (small ? "text-sm" : "text-lg") : small ? "text-xl" : "text-[26px]"}`}>{f}</span>}
       {!wild && <span className="absolute top-[5px] left-[6px] text-[8px] leading-none text-white/80">{f}</span>}
     </button>
   );
@@ -483,23 +611,15 @@ function CardsBoard({ s, seat, t, name, move, mercy, users, bubbles }: BoardProp
           const id = t.players[i], turn = s.turn === i && !s.over, said = bubbles?.[id];
           const won = s.over && (s.winners as number[]).includes(i), danger = mercy && n >= MERCY_OUT - 5;
           const badge = out[i] ? ["OUT", "bg-white/10 text-white/50"] : won ? ["WINNER", "bg-[#f0b93c] text-[#1c1b2e]"] : n === 1 && uncalled !== i ? ["LAST CARD", "bg-[#8b7cf6] text-white"] : null;
-          // turn timer: a ring round the avatar that runs down, red in the last 10 seconds
-          const ring = turn && t.left != null ? `conic-gradient(${t.left <= 10 ? "#ef5b5b" : "#8b7cf6"} ${(t.left / TURN_SECONDS) * 360}deg, rgba(255,255,255,.08) 0)` : turn ? "#8b7cf6" : "rgba(255,255,255,.08)";
           return (
             <div key={id} className="absolute flex w-28 -translate-x-1/2 -translate-y-1/2 flex-col items-center text-center" style={{ left: `${50 + 46 * Math.cos(a)}%`, top: `${50 + 44 * Math.sin(a)}%` }}>
-              {said && emoteOf(said) ? <Emote key={said} name={emoteOf(said)!} size={44} className="card-in absolute bottom-full mb-0.5 drop-shadow-lg" /> : said && <div key={said} className="card-in absolute bottom-full mb-1 max-w-36 rounded-xl rounded-bl-sm bg-white px-2 py-1 text-xs font-medium break-words text-[#1c1b2e] shadow-lg">{said}</div>}
-              <span role={turn && t.left != null ? "timer" : undefined} aria-label={turn && t.left != null ? `${t.left} seconds left` : undefined} className={`relative grid size-14 place-items-center rounded-full ${out[i] ? "opacity-40 grayscale" : ""} ${turn ? "shadow-[0_0_24px_rgba(139,124,246,.45)]" : ""}`} style={{ background: ring }}>
-                <span className="grid size-[50px] justify-items-center overflow-hidden rounded-full bg-[#1c1b2e]">
-                  {/* their office sprite (char + outfit), cropped to head and shoulders */}
-                  <span className="-mt-1"><CharFace char={charFor(users?.[id] ?? { id, name: "" })} outfit={users?.[id]?.outfit} scale={2} /></span>
-                </span>
-                {turn && t.left != null && <span className={`absolute -right-1 -bottom-1 min-w-5 rounded-full px-1 text-[10px] leading-4 font-semibold text-white ${t.left <= 10 ? "bg-[#ef5b5b]" : "bg-[#8b7cf6]"}`}>{t.left}</span>}
-              </span>
+              {said && <Said said={said} className="absolute bottom-full mb-1" />}
+              <Face id={id} users={users} turn={turn} left={turn ? t.left : null} dim={out[i]} />
               <span className={`mt-1.5 inline-flex max-w-full items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] ${turn ? "bg-white font-semibold text-[#1c1b2e]" : "bg-[#1c1b2e]/90 text-white/80"}`}>
                 <span className={`truncate ${out[i] ? "line-through" : ""}`}>{name(id)}</span>
                 {!out[i] && <span className={danger ? "font-semibold text-[#ef5b5b]" : turn ? "text-[#1c1b2e]/50" : "text-white/40"}>{n}</span>}
               </span>
-              {badge && <span className={`mt-1 rounded-full px-1.5 text-[9px] leading-4 font-semibold tracking-wider ${badge[1]}`}>{badge[0]}</span>}
+              {badge && <Pill className={`mt-1 ${badge[1]}`}>{badge[0]}</Pill>}
             </div>
           );
         })}
@@ -635,63 +755,87 @@ function MercyManual() {
 
 /* ---------- Imposter ---------- */
 
-function ImposterBoard({ s, seat, t, name, move }: BoardProps) {
-  const st = s as unknown as ImpS;
+function ImposterBoard(p: BoardProps) {
+  const { seat, t, name, move, users, bubbles } = p;
+  const st = p.s as unknown as ImpS;
   const [text, setText] = useState("");
   const amImp = st.imp === seat;
   const submit = (m: Record<string, unknown>) => (move(m), setText(""));
+  const voting = st.phase === "vote" && seat >= 0;
+  const input = "w-full rounded-xl border-[1.5px] border-white/10 bg-[#1c1b2e] px-3 py-2 text-sm outline-none focus:border-[#8b7cf6]";
   return (
     <div className="space-y-4">
-      <div className={`rounded-xl px-4 py-3 text-center ${amImp && !st.over ? "bg-red-900/60" : "bg-ink"}`}>
-        <div className="font-mono text-[11px] tracking-widest text-cream/50 uppercase">Category: {st.cat}</div>
-        {st.over ? (
-          <div className="mt-1 text-lg">The word was <b>{st.word}</b>. The imposter was <b>{name(t.players[st.imp])}</b>.</div>
-        ) : amImp ? (
-          <div className="mt-1 text-lg font-bold">You are the IMPOSTER 🕵️<span className="block text-sm font-normal text-cream/70">Blend in. Guess what the word is from the clues.</span></div>
-        ) : (
-          <div className="mt-1 text-lg">Secret word: <b>{st.word}</b><span className="block text-sm text-cream/60">Give a clue that proves you know it, without giving it away.</span></div>
-        )}
+      {/* the secret: a big card in the middle of the table */}
+      <div className={`${FELT} grid place-items-center py-6`}>
+        <div className={`card-in w-full max-w-72 rounded-2xl px-5 py-4 text-center shadow-[0_6px_0_rgba(0,0,0,.3)] ${amImp && !st.over ? "bg-[#e5544a]" : "bg-[#f4f2fc] text-[#1c1b2e]"}`}>
+          <div className={`text-[10px] font-semibold tracking-[.2em] uppercase ${amImp && !st.over ? "text-white/70" : "text-[#1c1b2e]/50"}`}>{st.cat}</div>
+          {st.over ? (
+            <>
+              <div className="mt-1 text-2xl font-bold">{st.word}</div>
+              <div className="mt-1 text-sm">The imposter was <b>{name(t.players[st.imp])}</b></div>
+            </>
+          ) : amImp ? (
+            <>
+              <div className="mt-1 text-2xl font-bold">You&apos;re the imposter 🕵️</div>
+              <div className="mt-1 text-sm text-white/80">Blend in. Work out the word from the clues.</div>
+            </>
+          ) : (
+            <>
+              <div className="mt-1 text-2xl font-bold">{st.word}</div>
+              <div className="mt-1 text-sm text-[#1c1b2e]/60">Give a clue that proves you know it, without giving it away.</div>
+            </>
+          )}
+        </div>
       </div>
-      <ol className="space-y-1 text-sm">
-        {t.players.map((id, i) => (
-          <li key={id} className="flex items-center gap-2">
-            <i className="size-3 shrink-0 rounded-full" style={{ background: SEAT_COLORS[i] }} />
-            <span className="w-28 shrink-0 truncate">{name(id)}</span>
-            <span className="min-w-0 flex-1 truncate">{st.clues[i] ?? <span className="text-cream/40">{st.phase === "clues" && st.turn === i ? "thinking…" : "—"}</span>}</span>
-            {st.phase === "vote" && st.votes[i] !== null && <span className="text-xs text-cream/50">voted ✓</span>}
-            {st.over && <span className="text-xs text-cream/50">→ {st.votes[i] !== null && st.votes[i]! >= 0 ? name(t.players[st.votes[i]!]) : "—"}</span>}
-          </li>
-        ))}
-      </ol>
+      {voting && <h3 className="text-center text-sm font-semibold">Who is the imposter? Talk it over in chat, then tap someone to vote.</h3>}
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+        {t.players.map((id, i) => {
+          const turn = st.phase === "clues" && !st.over && st.turn === i, picked = st.votes[seat] === i, said = bubbles?.[id];
+          const canVote = voting && i !== seat;
+          return (
+            <button
+              key={id}
+              disabled={!canVote}
+              onClick={() => move({ vote: i })}
+              aria-pressed={canVote ? picked : undefined}
+              className={`relative flex min-w-0 items-center gap-2.5 rounded-2xl p-2.5 text-left transition-colors ${picked ? "bg-[#8b7cf6]/35 ring-2 ring-[#8b7cf6]" : "bg-[#24223f]"} enabled:hover:bg-[#312e57] disabled:cursor-default`}
+            >
+              {said && <Said said={said} className="absolute bottom-full left-6 mb-1" />}
+              <Face id={id} users={users} turn={turn} size={42} dim={t.gone.includes(id)} />
+              <span className="min-w-0">
+                <span className="flex items-center gap-1 truncate text-sm font-semibold">
+                  {name(id)}
+                  {st.over && i === st.imp && <Pill className="bg-[#e5544a] text-white">IMP</Pill>}
+                </span>
+                <span className={`block truncate text-xs ${st.clues[i] ? "text-white" : "text-white/40"}`}>
+                  {st.clues[i] ? `“${st.clues[i]}”` : turn ? "thinking…" : "—"}
+                </span>
+                {st.phase === "vote" && st.votes[i] !== null && <span className="block text-[10px] text-white/45">voted ✓</span>}
+                {st.over && <span className="block truncate text-[10px] text-white/45">voted {st.votes[i] !== null && st.votes[i]! >= 0 ? name(t.players[st.votes[i]!]) : "—"}</span>}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+      {voting && st.votes[seat] !== null && <p className="text-center text-xs text-white/50">Vote cast. You can change it until everyone has voted.</p>}
       {st.phase === "clues" && st.turn === seat && (
         <form className="flex gap-2" onSubmit={(e) => (e.preventDefault(), submit({ clue: text }))}>
-          <input value={text} onChange={(e) => setText(e.target.value)} maxLength={30} autoFocus placeholder="Your clue (one word is best)" aria-label="Your clue" className="w-full rounded-lg border-[1.5px] border-line bg-transparent px-3 py-1.5 text-sm outline-none focus:border-cream/70" />
+          <input value={text} onChange={(e) => setText(e.target.value)} maxLength={30} autoFocus placeholder="Your clue (one word is best)" aria-label="Your clue" className={input} />
           <button className={btn} disabled={!text.trim()}>Give clue</button>
         </form>
-      )}
-      {st.phase === "vote" && seat >= 0 && (
-        <div>
-          <h3 className="mb-1.5 font-mono text-[11px] tracking-widest text-cream/45 uppercase">Who is the imposter? Talk it over in chat, then vote</h3>
-          <div className="flex flex-wrap gap-1.5">
-            {t.players.map((id, i) => i !== seat && (
-              <button key={id} onClick={() => move({ vote: i })} className={ghost}>{name(id)}</button>
-            ))}
-          </div>
-          {st.votes[seat] !== null && <p className="mt-1 text-xs text-cream/50">Vote cast. You can still change it until everyone has voted.</p>}
-        </div>
       )}
       {st.phase === "guess" && (
         amImp ? (
           <form className="flex gap-2" onSubmit={(e) => (e.preventDefault(), submit({ guess: text }))}>
-            <input value={text} onChange={(e) => setText(e.target.value)} maxLength={30} autoFocus placeholder="You were caught! Guess the word to win" aria-label="Your guess" className="w-full rounded-lg border-[1.5px] border-line bg-transparent px-3 py-1.5 text-sm outline-none focus:border-cream/70" />
+            <input value={text} onChange={(e) => setText(e.target.value)} maxLength={30} autoFocus placeholder="You were caught! Guess the word to win" aria-label="Your guess" className={input} />
             <button className={btn} disabled={!text.trim()}>Guess</button>
           </form>
         ) : (
-          <p className="text-sm text-cream/70">Caught! {name(t.players[st.out])} gets one guess at the word…</p>
+          <p className="text-center text-sm text-white/70">Caught! {name(t.players[st.out])} gets one guess at the word…</p>
         )
       )}
-      {st.over && st.guess && <p className="text-sm text-cream/60">The imposter guessed “{st.guess}”.</p>}
-      {st.over && st.out === -1 && <p className="text-sm text-cream/60">The vote was a tie, so the imposter got away.</p>}
+      {st.over && st.guess && <p className="text-center text-sm text-white/60">The imposter guessed “{st.guess}”.</p>}
+      {st.over && st.out === -1 && <p className="text-center text-sm text-white/60">The vote was a tie, so the imposter got away.</p>}
     </div>
   );
 }

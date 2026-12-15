@@ -207,7 +207,7 @@ export function move(token: unknown, input: Record<string, unknown>) {
   const emote = EMOTES.includes(String(input.emote)) ? String(input.emote) : "";
   const d = num(input.d, 3);
   const side = d === 0 || d === 2 ? d : (positions[u.id]?.side ?? 0); // last left/right facing: what fighters show
-  let at = { x: num(input.x, 1100), y: num(input.y, 300) }; // world: office, gym, game room side by side
+  let at = { x: num(input.x, 2624), y: num(input.y, 300) }; // world: all the rooms side by side (= WORLD in app/office.tsx)
   const prev = positions[u.id];
   if (f.combatUntil > now && prev && inRing(prev) && !inRing(at)) at = clampToRing(at); // in combat: can't leave the ring
   positions[u.id] = { ...at, d, side, moving: input.moving === true, sit: input.sit === true, emote, t: now };
@@ -470,7 +470,7 @@ function tablesFor(me: string) {
   return tableStore.list.map((t) => {
     const seat = t.players.indexOf(me);
     const def = GAMES[t.game];
-    const left = t.state && !t.state.over && t.turnAt !== undefined ? Math.max(0, Math.ceil((TURN_MS - (Date.now() - t.turnAt)) / 1000)) : null;
+    const left = t.state && !t.state.over && TIMED.has(t.game) && t.turnAt !== undefined ? Math.max(0, Math.ceil((TURN_MS - (Date.now() - t.turnAt)) / 1000)) : null;
     return { id: t.id, game: t.game, host: t.host, players: t.players, gone: t.gone, started: !!t.state, left, state: t.state && (def.view ? def.view(t.state, seat) : t.state) };
   });
 }

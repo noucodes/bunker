@@ -100,9 +100,9 @@ export function Blocks({ open, onClose }: { open: boolean; onClose: () => void }
       </div>
       {open && (
         <div className="flex gap-4 p-5">
-          <div className="relative grid flex-1 gap-px rounded-lg bg-[#151a26] p-1" style={{ gridTemplateColumns: `repeat(${BW}, 1fr)` }} role="img" aria-label={`Blocks board, score ${s.score}`}>
+          <div className="relative grid flex-1 gap-px rounded-2xl bg-[#24223f] p-1.5" style={{ gridTemplateColumns: `repeat(${BW}, 1fr)` }} role="img" aria-label={`Blocks board, score ${s.score}`}>
             {cells.map((v, i) => (
-              <i key={i} className="aspect-square rounded-[2px]" style={{ background: v ? COLORS[v] : shadow.has(i) ? "rgba(255,255,255,.12)" : "#1f2636" }} />
+              <i key={i} className="aspect-square rounded-[2px]" style={{ background: v ? COLORS[v] : shadow.has(i) ? "rgba(255,255,255,.12)" : "#2a274b", boxShadow: v ? "inset 0 0 0 1.5px rgba(255,255,255,.25)" : undefined }} />
             ))}
             {(s.over || s.paused) && (
               <div className="absolute inset-0 grid place-items-center rounded-lg bg-black/60 text-center">

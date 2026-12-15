@@ -5,6 +5,13 @@ import { Avatar, Logo } from "./avatars";
 import { Office, roomName, type Fight, type Pos } from "./office";
 import { Arcade, Radio, type RadioState } from "./fun";
 import { Blocks } from "./blocks";
+import { Merge } from "./merge";
+import { Snake } from "./snake";
+import { Mines } from "./mines";
+import { Memory } from "./memory";
+
+// single-player arcade cabinets (browser only): gadget name in the office -> game window
+const SOLO = { blocks: Blocks, merge: Merge, snake: Snake, mines: Mines, memory: Memory };
 import { Emote, EMOTES, emoteOf, emoteText, QUICK } from "./emotes";
 import { GameDialog, Leaderboard, needsMe, type TableView } from "./tables";
 import { useVoice, VoiceControl, voiceInbox } from "./voice";
@@ -15,7 +22,7 @@ import type { Outfit } from "@/lib/outfits";
 type User = { id: string; name: string; avatar: string; char?: string; outfit?: Outfit; fighter?: string; pet?: string; wins?: number; won?: Record<string, number>; unlocked?: string[]; bio: string; tags: string[] };
 type Item = { id: number; kind: "msg" | "post" | "idea" | "reply"; userId: string; text: string; image: string | null; reactions: Record<string, string[]>; at: number; votes?: string[]; parent?: number };
 type State = { me: string; rev: number; online: string[]; voice?: string[]; pos: Record<string, Pos>; fight?: Record<string, Fight>; games: Game[]; tables: TableView[]; skew: number; radio: RadioState; users: User[]; items: Item[] };
-type View = "chat" | "office" | "posts" | "ideas";
+type Panel = "chat" | "posts" | "ideas" | "members";
 type Profile = Pick<User, "name" | "avatar" | "bio" | "tags">;
 
 const AVATARS = ["bunny", "cat", "ghost", "bear", "frog", "rice"]; // keep in sync with lib/db.ts
@@ -198,25 +205,19 @@ function ProfileForm({ initial, submitLabel, onSubmit }: { initial?: User; submi
 type Call = (body: Record<string, unknown>) => Promise<unknown>;
 
 function Room({ s, call, post, setFast }: { s: State; call: Call; post: (body: Record<string, unknown>) => Promise<unknown>; setFast: (on: boolean) => void }) {
-  const [view, setView] = useState<View>("office");
+  // The office is the page; chat, posts, suggestions and members slide out beside it (over it on phones).
+  const [panel, setPanel] = useState<Panel | null>(() => (innerWidth >= 1024 ? "chat" : null));
   const voiceChat = useVoice({ me: s.me, pos: s.pos, voiceIds: s.voice ?? [], post });
   useEffect(() => {
-    setFast(view === "office");
-  }, [view, setFast]);
+    setFast(true);
+  }, [setFast]);
   const [profile, setProfile] = useState<string | null>(null);
-  const [chatOpen, setChatOpen] = useState(true);
   const [arcadeOpen, setArcadeOpen] = useState(false);
   const [radioOpen, setRadioOpen] = useState(false);
   const [tableGame, setTableGame] = useState<string | null>(null);
   const [board, setBoard] = useState(false);
-  const [blocks, setBlocks] = useState(false);
+  const [solo, setSolo] = useState<string | null>(null); // single-player arcade game that's open
   const waiting = s.tables.find((t) => needsMe(t, s.me));
-  // Left sidebar (rooms + members). Remembered per browser; Room only renders client-side, so localStorage is safe here.
-  const [navOpen, setNavOpen] = useState(() => localStorage.getItem("bunker-nav") !== "closed");
-  const toggleNav = () => {
-    localStorage.setItem("bunker-nav", navOpen ? "closed" : "open");
-    setNavOpen(!navOpen);
-  };
   const users = Object.fromEntries(s.users.map((u) => [u.id, u]));
   const online = new Set(s.online);
   const me = users[s.me];
@@ -224,137 +225,97 @@ function Room({ s, call, post, setFast }: { s: State; call: Call; post: (body: R
   const feed = s.items.filter((i) => i.kind === "msg" || i.kind === "post");
   const ideas = s.items.filter((i) => i.kind === "idea");
   const members = [...s.users].sort((a, b) => Number(online.has(b.id)) - Number(online.has(a.id)) || a.name.localeCompare(b.name));
-  const ctx = { users, online, me: s.me, call, openProfile: setProfile, openPosts: () => setView("posts") };
+  const ctx = { users, online, me: s.me, call, openProfile: setProfile, openPosts: () => setPanel("posts") };
 
   // "/" jumps to the message box from anywhere (opening the office chat panel if hidden); Esc in the box goes back.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "/" || /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName ?? "") || document.querySelector("dialog[open]")) return;
       e.preventDefault();
-      setChatOpen(true);
-      if (view === "posts" || view === "ideas") setView("chat");
+      setPanel("chat");
       requestAnimationFrame(() => document.getElementById("chat-input")?.focus());
     };
     addEventListener("keydown", onKey);
     return () => removeEventListener("keydown", onKey);
-  }, [view]);
+  }, []);
 
-  const tab = (v: View, label: React.ReactNode) => (
+  const tab = (v: Panel, label: string, icon: string, count?: number) => (
     <button
-      onClick={() => setView(v)}
-      aria-current={view === v}
-      className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm font-semibold text-cream/70 hover:bg-cream/5 aria-[current=true]:bg-cream aria-[current=true]:text-ink"
+      onClick={() => setPanel(panel === v ? null : v)}
+      aria-pressed={panel === v}
+      title={label}
+      className="flex shrink-0 items-center gap-1.5 rounded-lg border-[1.5px] border-line bg-panel/90 px-2 py-1.5 text-sm font-semibold sm:px-2.5 hover:border-cream/60 aria-pressed:border-cream aria-pressed:bg-cream aria-pressed:text-ink"
     >
-      {label}
+      <span className="font-mono" aria-hidden>{icon}</span>
+      <span className="hidden lg:inline">{label}</span>
+      {!!count && <span className="font-mono text-xs opacity-60">{count}</span>}
     </button>
   );
+  const PANEL_TITLE: Record<Panel, string> = { chat: "# lounge", posts: "Posts", ideas: "Suggestions", members: `Members · ${s.users.length}` };
 
   return (
-    <div className={`grid h-dvh ${navOpen ? "md:grid-cols-[260px_minmax(0,1fr)]" : ""}`}>
-      <aside id="bunker-nav" className={`hidden min-h-0 flex-col border-r-[1.5px] border-line bg-panel ${navOpen ? "md:flex" : ""}`}>
-        <div className="flex items-center gap-2 px-5 py-5">
-          <Logo />
-          <span className="text-2xl font-bold tracking-tight">bunker</span>
+    <div className="flex h-dvh flex-col">
+      <header className="flex items-center gap-1.5 border-b-[1.5px] border-line px-2 py-2 sm:gap-2 sm:px-4">
+        <span className="hidden sm:block"><Logo /></span>
+        <div className="mr-auto min-w-0">
+          <h1 className="truncate text-base leading-tight font-bold">{roomName(s.pos[s.me]?.x)}</h1>
+          <p className="truncate text-[11px] text-cream/50"><span className="hidden xl:inline">{TAGLINE} · </span>{online.size} online</p>
         </div>
-        <nav className="space-y-1 px-3">
-          {tab("chat", <><span className="font-mono">#</span> lounge</>)}
-          {tab("office", <><span className="font-mono">⌂</span> office</>)}
-          {tab("posts", <><span className="font-mono">▤</span> posts <span className="ml-auto font-mono text-xs opacity-60">{posts.length}</span></>)}
-          {tab("ideas", <><span className="font-mono">✦</span> suggestions <span className="ml-auto font-mono text-xs opacity-60">{ideas.length}</span></>)}
-        </nav>
-        <h2 className="mt-6 px-5 pb-2 font-mono text-xs tracking-widest text-cream/45 uppercase">Members · {s.users.length}</h2>
-        <ul className="min-h-0 flex-1 overflow-y-auto px-3">
-          {members.map((u) => (
-            <li key={u.id}>
-              <button onClick={() => setProfile(u.id)} className="flex w-full items-center gap-3 rounded-lg px-2 py-1.5 text-left hover:bg-cream/5">
-                <Avatar kind={u.avatar} size={30} online={online.has(u.id)} />
-                <span className={`truncate text-sm ${online.has(u.id) ? "" : "text-cream/45"}`}>
-                  {u.name}
-                  {u.id === s.me && <span className="text-cream/40"> (you)</span>}
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
-        <button onClick={() => setProfile(s.me)} className="flex items-center gap-3 border-t-[1.5px] border-line px-5 py-3 text-left hover:bg-cream/5">
-          <Avatar kind={me.avatar} size={34} online />
-          <span className="min-w-0 flex-1">
-            <span className="block truncate text-sm font-semibold">{me.name}</span>
-            <span className="block text-xs text-cream/45">Edit profile</span>
-          </span>
+        <Radio radio={s.radio} skew={s.skew} users={users} call={call} open={radioOpen} setOpen={setRadioOpen} />
+        {tab("chat", "Chat", "#")}
+        {tab("posts", "Posts", "▤", posts.length)}
+        {tab("ideas", "Ideas", "✦", ideas.length)}
+        {tab("members", "People", "☺", online.size)}
+        <button onClick={() => setProfile(s.me)} aria-label="Your profile" title="Your profile" className="shrink-0">
+          <Avatar kind={me.avatar} size={32} online />
         </button>
-      </aside>
-
-      <main className="flex min-h-0 flex-col">
-        <header className="flex items-center gap-3 border-b-[1.5px] border-line px-5 py-3.5">
-          <button
-            onClick={toggleNav}
-            aria-expanded={navOpen}
-            aria-controls="bunker-nav"
-            aria-label={navOpen ? "Hide sidebar" : "Show sidebar"}
-            title={navOpen ? "Hide sidebar" : "Show sidebar"}
-            className="hidden size-9 shrink-0 place-items-center rounded-lg border-[1.5px] border-line text-cream/70 hover:border-cream/60 hover:text-cream md:grid"
-          >
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" aria-hidden>
-              <rect x="3" y="4" width="18" height="16" rx="2" />
-              <path d="M9 4v16" />
-              {navOpen ? <path d="M15.5 10l-2 2 2 2" strokeLinecap="round" /> : <path d="M13.5 10l2 2-2 2" strokeLinecap="round" />}
-            </svg>
-          </button>
-          <div className="min-w-0 flex-1">
-            <h1 className="text-xl font-bold">{view === "chat" ? <><span className="font-mono">#</span> lounge</> : view === "office" ? roomName(s.pos[s.me]?.x) : view === "ideas" ? "Suggestions" : "Posts"}</h1>
-            <p className="text-xs text-cream/50">
-              {view === "office" && <>{TAGLINE} · </>}
-              {s.users.length} members · {online.size} online
-            </p>
-          </div>
-          <Radio radio={s.radio} skew={s.skew} users={users} call={call} open={radioOpen} setOpen={setRadioOpen} />
-          {view === "office" && (
-            <button onClick={() => setChatOpen(!chatOpen)} aria-pressed={chatOpen} className="rounded-lg border-[1.5px] border-line px-3 py-1.5 text-sm hover:border-cream/60">
-              {chatOpen ? "Hide chat" : "Show chat"}
-            </button>
-          )}
-          <div className={`flex gap-1 ${navOpen ? "md:hidden" : ""}`}>
-            <select value={view} onChange={(e) => setView(e.target.value as View)} aria-label="View" className="rounded-lg border-[1.5px] border-line bg-ink px-2 py-1.5 text-sm">
-              <option value="chat">Chat</option>
-              <option value="office">Office</option>
-              <option value="posts">Posts</option>
-              <option value="ideas">Suggestions</option>
-            </select>
-            <button onClick={() => setProfile(s.me)} aria-label="Your profile">
-              <Avatar kind={me.avatar} size={34} />
-            </button>
-          </div>
-        </header>
-        {view === "chat" && <Chat items={feed} {...ctx} />}
-        {view === "posts" && <Posts posts={posts} {...ctx} />}
-        {view === "ideas" && <Suggestions items={s.items} {...ctx} />}
-        {view === "office" && (
-          <div className="flex min-h-0 flex-1">
-            <Office
-              me={s.me}
-              people={s.users.filter((u) => online.has(u.id) || u.id === s.me)}
-              pos={s.pos}
-              bubbles={bubbles(s.items)}
-              fight={s.fight ?? {}}
-              onMove={(p) => void post({ action: "move", ...p })}
-              onPunch={(p) => post({ action: "punch", ...p }) as Promise<{ hits?: string[] } | null>}
-              onRedeem={(code) => call({ action: "redeem", code })}
-              onLook={(look) => call({ action: "look", ...look })}
-              onArcade={() => setArcadeOpen(true)}
-              onRadio={() => setRadioOpen(true)}
-              onGame={(g) => (g === "leaderboard" ? setBoard(true) : g === "blocks" ? setBlocks(true) : setTableGame(g))}
-              voice={{ on: s.voice ?? [], talking: voiceChat.talking }}
-              toolbar={<VoiceControl v={voiceChat} />}
-            />
-            {chatOpen && (
-              <aside className="flex w-[min(22rem,40%)] shrink-0 flex-col border-l-[1.5px] border-line" aria-label="Chat">
-                <Chat items={feed} {...ctx} />
-              </aside>
+      </header>
+      <div className="relative flex min-h-0 flex-1">
+        <Office
+          me={s.me}
+          people={s.users.filter((u) => online.has(u.id) || u.id === s.me)}
+          pos={s.pos}
+          bubbles={bubbles(s.items)}
+          fight={s.fight ?? {}}
+          onMove={(p) => void post({ action: "move", ...p })}
+          onPunch={(p) => post({ action: "punch", ...p }) as Promise<{ hits?: string[] } | null>}
+          onRedeem={(code) => call({ action: "redeem", code })}
+          onLook={(look) => call({ action: "look", ...look })}
+          onArcade={() => setArcadeOpen(true)}
+          onRadio={() => setRadioOpen(true)}
+          onGame={(g) => (g === "leaderboard" ? setBoard(true) : g in SOLO ? setSolo(g) : setTableGame(g))}
+          nowPlaying={s.radio?.queue?.[0]?.yt}
+          voice={{ on: s.voice ?? [], talking: voiceChat.talking }}
+          toolbar={<VoiceControl v={voiceChat} />}
+        />
+        {panel && (
+          // phones: a sheet over the office; wide screens: a column beside it
+          <aside className="absolute inset-0 z-30 flex flex-col bg-ink sm:inset-y-0 sm:left-auto sm:w-[24rem] sm:border-l-[1.5px] sm:border-line lg:static lg:shrink-0" aria-label={PANEL_TITLE[panel]}>
+            <div className="flex items-center justify-between border-b-[1.5px] border-line px-4 py-2.5">
+              <h2 className="font-semibold">{PANEL_TITLE[panel]}</h2>
+              <button onClick={() => setPanel(null)} aria-label="Close panel" className="text-xl leading-none text-cream/60 hover:text-cream">×</button>
+            </div>
+            {panel === "chat" && <Chat items={feed} {...ctx} />}
+            {panel === "posts" && <Posts posts={posts} {...ctx} />}
+            {panel === "ideas" && <Suggestions items={s.items} {...ctx} />}
+            {panel === "members" && (
+              <ul className="min-h-0 flex-1 overflow-y-auto p-2">
+                {members.map((u) => (
+                  <li key={u.id}>
+                    <button onClick={() => setProfile(u.id)} className="flex w-full items-center gap-3 rounded-lg px-2 py-1.5 text-left hover:bg-cream/5">
+                      <Avatar kind={u.avatar} size={30} online={online.has(u.id)} />
+                      <span className={`truncate text-sm ${online.has(u.id) ? "" : "text-cream/45"}`}>
+                        {u.name}
+                        {u.id === s.me && <span className="text-cream/40"> (you)</span>}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
             )}
-          </div>
+          </aside>
         )}
-      </main>
+      </div>
 
       <Arcade open={arcadeOpen} onClose={() => setArcadeOpen(false)} games={s.games} me={s.me} users={users} call={call} />
       {!arcadeOpen && myTurn(s.games, s.me) && (
@@ -362,7 +323,7 @@ function Room({ s, call, post, setFast }: { s: State; call: Call; post: (body: R
           🕹️ Your move in Connect Four
         </button>
       )}
-      <Blocks open={blocks} onClose={() => setBlocks(false)} />
+      {Object.entries(SOLO).map(([k, Game]) => <Game key={k} open={solo === k} onClose={() => setSolo(null)} />)}
       <Leaderboard open={board} onClose={() => setBoard(false)} me={s.me} users={users} />
       <GameDialog game={tableGame} onClose={() => setTableGame(null)} onSwitch={setTableGame} tables={s.tables} me={s.me} users={users} call={call} chat={<Chat items={feed} {...ctx} emotes />} bubbles={bubbles(s.items)} />
       {!tableGame && waiting && (

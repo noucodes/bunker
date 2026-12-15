@@ -4,7 +4,7 @@
 // (public/office/LICENSE-LimeZu-ModernInteriors-Free.txt). Buy the full pack before any commercial use.
 import { Emote, emoteOf } from "./emotes";
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
-import { CHARACTERS as CHARS, COLORS, DEFAULT_OUTFIT, HATS, PETS, type Outfit } from "@/lib/outfits";
+import { CHARACTERS as CHARS, COLORS, DEFAULT_OUTFIT, HAIR, HATS, PETS, SKIN, type Outfit } from "@/lib/outfits";
 import { clampToRing, COMBAT_MS, FACING, inRing, PUNCH_COOLDOWN_MS, RING_EXIT } from "@/lib/ring";
 import { FIGHTERS } from "./fighters";
 import { outfitSheet, type Kind } from "./outfit";
@@ -62,14 +62,42 @@ const DOOR = { y0: 104, y1: 148 };
 // BOTTOM edge, and come in through the door in its top wall. (Keeps the office, gym and saved positions where they were.)
 const GAME_X = GYM_X + GW + 48;
 const GAMEW = 22 * T;
-const ROOMS = [{ x0: 0, w: W }, { x0: GYM_X, w: GW }, { x0: GAME_X, w: GAMEW }];
-const WORLD = GAME_X + GAMEW;
+// More rooms further right in world coordinates (each 22 tiles wide, 48px apart). How you get there:
+// café = through the office's left edge, lounge = through the café's left edge, meeting room = through the
+// game room's right edge, rooftop = up through the office's top door.
+const CAFE_X = GAME_X + GAMEW + 48;
+const MEET_X = CAFE_X + W + 48;
+const LOUNGE_X = MEET_X + W + 48;
+const ROOF_X = LOUNGE_X + W + 48;
+/** wall / floor: top-left of a 3-tile-wide pattern in public/office/room.png; sky = night sky instead of a wall */
+type Room = { x0: number; w: number; name: string; wall: [number, number]; floor: [number, number]; sky?: boolean };
+const ROOMS: Room[] = [
+  { x0: 0, w: W, name: "Office", wall: [0, 208], floor: [176, 176] },
+  { x0: GYM_X, w: GW, name: "Gym", wall: [0, 208], floor: [176, 176] },
+  { x0: GAME_X, w: GAMEW, name: "Game room", wall: [0, 208], floor: [176, 176] },
+  { x0: CAFE_X, w: W, name: "Café", wall: [0, 112], floor: [176, 208] },
+  { x0: MEET_X, w: W, name: "Meeting room", wall: [0, 272], floor: [224, 80] },
+  { x0: LOUNGE_X, w: W, name: "Lounge", wall: [0, 240], floor: [224, 144] },
+  { x0: ROOF_X, w: W, name: "Rooftop", wall: [0, 0], floor: [176, 80], sky: true },
+];
+const WORLD = ROOF_X + W; // keep in step with the x clamp in lib/db.ts move()
 const roomOf = (x: number) => ROOMS.findLast((r) => x >= r.x0) ?? ROOMS[0];
-export const roomName = (x = 0) => (x >= GAME_X ? "Game room" : x >= GYM_X ? "Gym" : "Office"); // page header
-// Doorways: walk out of a room's right edge (`end`) and come in at another room's left edge (`next`), and back.
-const LINKS = [{ end: W, next: GYM_X }];
-const downDoor = (x: number) => x > 152 && x < 200; // office bottom edge → game room
-const upDoor = (x: number) => x > GAME_X + 164 && x < GAME_X + 188; // game room top door → office
+export const roomName = (x = 0) => roomOf(x).name; // page header
+// Side doorways: walk out of a room's right edge (`end`) and come in at another room's left edge (`next`), and back.
+const LINKS = [
+  { end: W, next: GYM_X }, // office → gym
+  { end: CAFE_X + W, next: 0 }, // café → office
+  { end: LOUNGE_X + W, next: CAFE_X }, // lounge → café
+  { end: GAME_X + GAMEW, next: MEET_X }, // game room → meeting room
+];
+// Top / bottom doors: walk through the top wall (up) or off the bottom edge (down) between x0 and x1.
+const VDOORS = [
+  { x0: 152, x1: 200, edge: "down", to: { x: GAME_X + 176, y: WALL + 16 } }, // office → game room
+  { x0: GAME_X + 164, x1: GAME_X + 188, edge: "up", to: { x: 176, y: H - 16 } }, // game room → office
+  { x0: 164, x1: 188, edge: "up", to: { x: ROOF_X + 176, y: H - 16 } }, // office door → rooftop
+  { x0: ROOF_X + 152, x1: ROOF_X + 200, edge: "down", to: { x: 176, y: WALL + 16 } }, // rooftop stairs → office
+] as const;
+const vdoor = (x: number, edge: "up" | "down") => VDOORS.find((d) => d.edge === edge && x > d.x0 && x < d.x1);
 const DIR = { right: 0, up: 1, left: 2, down: 3 };
 
 // [sheet, x, y, w, h, frames] — i = public/office/interiors.png (LimeZu, 16px),
@@ -121,6 +149,27 @@ const SPRITE = {
   tSnakes: ["f", 64, 44, 32, 19],
   tCards: ["f", 96, 44, 32, 19],
   tImposter: ["f", 0, 63, 32, 19],
+  // café, meeting room, lounge, rooftop (all LimeZu interiors.png)
+  barShelf: ["i", 160, 1094, 32, 35],
+  barShelf2: ["i", 193, 1094, 32, 35],
+  fruit: ["i", 1, 856, 15, 17],
+  fruitRow: ["i", 0, 890, 48, 13],
+  tableWood: ["i", 13, 161, 38, 37],
+  tableLight: ["i", 94, 161, 38, 37],
+  fridge: ["i", 192, 641, 16, 30],
+  tableBig: ["i", 117, 729, 38, 39],
+  chalk: ["i", 210, 646, 29, 24],
+  tvStand: ["i", 163, 641, 26, 21],
+  cork: ["i", 2, 655, 28, 14],
+  sofaGray: ["i", 16, 1156, 48, 28],
+  sofaSideL: ["i", 57, 1222, 23, 41],
+  sofaSideR: ["i", 81, 1222, 23, 41],
+  sofaBlueL: ["i", 121, 1222, 23, 41],
+  sofaBlueR: ["i", 145, 1222, 23, 41],
+  lights: ["i", 162, 758, 28, 10],
+  lampRed: ["i", 176, 855, 16, 25],
+  lampBlue2: ["i", 192, 855, 16, 25],
+  potTree: ["i", 167, 720, 18, 27],
 } satisfies Record<string, Sprite>;
 
 // Game room tables: sprite, top-left, and which game it opens (lib/games.ts).
@@ -137,6 +186,91 @@ const GAME_TABLES = [
 // z: draw-order override. seats: where a sitter's feet go, relative to the sprite, and which way they face
 // (0 right, 2 left, 3 front). Facings match the pack's sitting poses; there is no "sitting, back to us" pose.
 type Thing = { s: keyof typeof SPRITE; x: number; y: number; flat?: boolean; z?: number; seats?: [dx: number, dy: number, d: number][] };
+/** a table with a chair either side */
+const tableFor = (s: keyof typeof SPRITE, x: number, y: number): Thing[] => [
+  { s: "chairL", x: x - 15, y: y + 6, seats: [[7, 22, 0]] },
+  { s, x, y },
+  { s: "chairR", x: x + SPRITE[s][3] + 2, y: y + 6, seats: [[6, 22, 2]] },
+];
+const garlands = (x0: number) => Array.from({ length: W / T }, (_, i): Thing => ({ s: "garland", x: x0 + i * T, y: 0, flat: true }));
+const CAFE: Thing[] = [
+  { s: "window", x: CAFE_X + 24, y: 8, flat: true },
+  { s: "paintingLake", x: CAFE_X + 70, y: 10, flat: true },
+  ...garlands(CAFE_X),
+  { s: "barShelf", x: CAFE_X + 196, y: 4 },
+  { s: "barShelf2", x: CAFE_X + 229, y: 4 },
+  { s: "barShelf", x: CAFE_X + 262, y: 4 },
+  { s: "fridge", x: CAFE_X + 312, y: 12 },
+  // the counter, with stools in front
+  ...[0, 25, 50, 75].map((dx): Thing => ({ s: "drawers", x: CAFE_X + 202 + dx, y: 52 })),
+  { s: "fruit", x: CAFE_X + 210, y: 46, flat: true, z: 80 },
+  { s: "fruitRow", x: CAFE_X + 238, y: 50, flat: true, z: 80 },
+  ...[0, 25, 50, 75].map((dx): Thing => ({ s: "stool", x: CAFE_X + 208 + dx, y: 82, seats: [[7, 13, 3]] })),
+  { s: "rugMuted", x: CAFE_X + 60, y: 112, flat: true },
+  ...tableFor("tableWood", CAFE_X + 44, 60),
+  ...tableFor("tableLight", CAFE_X + 44, 136),
+  ...tableFor("tableWood", CAFE_X + 150, 136),
+  { s: "plantBig", x: CAFE_X + 4, y: 28 },
+  { s: "palm", x: CAFE_X + W - 28, y: 150 },
+  { s: "lampRed", x: CAFE_X + 120, y: 40 },
+];
+const MEETING: Thing[] = [
+  { s: "chalk", x: MEET_X + 40, y: 6, flat: true },
+  { s: "cork", x: MEET_X + 90, y: 10, flat: true },
+  { s: "windowGray", x: MEET_X + 280, y: 5, flat: true },
+  ...garlands(MEET_X),
+  { s: "tvStand", x: MEET_X + 163, y: 22 },
+  // one long table (two pieces) with chairs down both ends
+  { s: "tableBig", x: MEET_X + 138, y: 86 },
+  { s: "tableBig", x: MEET_X + 175, y: 86 },
+  { s: "chairL", x: MEET_X + 122, y: 78, seats: [[7, 22, 0]] },
+  { s: "chairL", x: MEET_X + 122, y: 100, seats: [[7, 22, 0]] },
+  { s: "chairR", x: MEET_X + 215, y: 78, seats: [[6, 22, 2]] },
+  { s: "chairR", x: MEET_X + 215, y: 100, seats: [[6, 22, 2]] },
+  { s: "bookshelf", x: MEET_X + 230, y: 22 },
+  { s: "plantBig", x: MEET_X + 4, y: 28 },
+  { s: "palm", x: MEET_X + W - 26, y: 26 },
+  { s: "sofaRed", x: MEET_X + 30, y: 160, seats: [[13, 23, 3], [25, 23, 3], [40, 23, 3]] },
+  { s: "plantSmall", x: MEET_X + W - 20, y: 180 },
+  { s: "globe", x: MEET_X + 300, y: 150 },
+];
+// lounge: a big screen on the back wall (drawn separately, it shows what the radio plays), sofas down both sides
+// facing in, and the single-player arcade cabinets
+export const SOLO_CABINETS = [
+  { use: "merge", name: "Merge", x: LOUNGE_X + 12 },
+  { use: "snake", name: "Snake", x: LOUNGE_X + 40 },
+  { use: "mines", name: "Mines", x: LOUNGE_X + 296 },
+  { use: "memory", name: "Memory", x: LOUNGE_X + 324 },
+] as const;
+const SCREEN = { x: LOUNGE_X + 106, y: 3, w: 140, h: 44 };
+const LOUNGE: Thing[] = [
+  ...garlands(LOUNGE_X),
+  ...SOLO_CABINETS.map((c): Thing => ({ s: "cabinet", x: c.x, y: 15 })),
+  { s: "lampRed", x: LOUNGE_X + 84, y: 30 },
+  { s: "lampBlue2", x: LOUNGE_X + 252, y: 30 },
+  { s: "rugRed", x: LOUNGE_X + 146, y: 110, flat: true },
+  { s: "sofaSideR", x: LOUNGE_X + 70, y: 78, seats: [[12, 22, 0], [12, 36, 0]] },
+  { s: "sofaBlueR", x: LOUNGE_X + 70, y: 130, seats: [[12, 22, 0], [12, 36, 0]] },
+  { s: "sofaSideL", x: LOUNGE_X + 259, y: 78, seats: [[11, 22, 2], [11, 36, 2]] },
+  { s: "sofaBlueL", x: LOUNGE_X + 259, y: 130, seats: [[11, 22, 2], [11, 36, 2]] },
+  { s: "coffeeTable", x: LOUNGE_X + 157, y: 150 },
+  { s: "plantBig", x: LOUNGE_X + 4, y: 170 },
+  { s: "plantBig", x: LOUNGE_X + W - 22, y: 170 },
+];
+const ROOF: Thing[] = [
+  ...Array.from({ length: 12 }, (_, i): Thing => ({ s: "lights", x: ROOF_X + i * 30, y: 34, flat: true, z: 300 })),
+  { s: "potTree", x: ROOF_X + 10, y: 50 },
+  { s: "palm", x: ROOF_X + 34, y: 46 },
+  { s: "potTree", x: ROOF_X + W - 28, y: 50 },
+  { s: "plantBig", x: ROOF_X + W - 50, y: 52 },
+  { s: "rugMuted", x: ROOF_X + 152, y: 186, flat: true }, // stairs back down to the office
+  ...tableFor("tableLight", ROOF_X + 90, 96),
+  ...tableFor("tableWood", ROOF_X + 220, 96),
+  { s: "sofaGray", x: ROOF_X + 30, y: 160, seats: [[10, 23, 3], [24, 23, 3], [38, 23, 3]] },
+  { s: "sofaGray", x: ROOF_X + 274, y: 160, seats: [[10, 23, 3], [24, 23, 3], [38, 23, 3]] },
+  { s: "plantSmall", x: ROOF_X + 130, y: 180 },
+  { s: "plantSmall", x: ROOF_X + 210, y: 180 },
+];
 const ROOM: Thing[] = [
   // wall
   { s: "window", x: 24, y: 8, flat: true },
@@ -210,8 +344,12 @@ const ROOM: Thing[] = [
     { s, x, y },
     { s: "chairR", x: x + 34, y: y - 8, seats: [[6, 22, 2]] },
   ]),
+  ...CAFE,
+  ...MEETING,
+  ...LOUNGE,
+  ...ROOF,
 ];
-// window glass, for the snow outside
+// window glass, for the snow outside (not on the rooftop: it's outside already)
 const GLASS = [
   { x: 26, y: 10, w: 21, h: 14 },
   { x: 256, y: 7, w: 34, h: 18 },
@@ -219,6 +357,8 @@ const GLASS = [
   { x: GYM_X + 152, y: 7, w: 34, h: 18 },
   { x: GAME_X + 26, y: 10, w: 21, h: 14 },
   { x: GAME_X + 282, y: 7, w: 34, h: 18 },
+  { x: CAFE_X + 26, y: 10, w: 21, h: 14 },
+  { x: MEET_X + 282, y: 7, w: 34, h: 18 },
 ];
 
 // Feet can't enter the lower part of solid furniture, the wall, or leave the room.
@@ -228,8 +368,8 @@ const SOLID = ROOM.filter((r) => !r.flat).map((r) => {
   return { x0: r.x, x1: r.x + w, y0: top, y1: r.y + h };
 });
 export function free(x: number, y: number) {
-  if (y < WALL + 10 && !(upDoor(x) && y >= WALL)) return false;
-  if (y > H - 3 && !(downDoor(x) && y <= H)) return false;
+  if (y < WALL + 10 && !(vdoor(x, "up") && y >= WALL)) return false;
+  if (y > H - 3 && !(vdoor(x, "down") && y <= H)) return false;
   const door = y > DOOR.y0 && y < DOOR.y1; // the doorways between the rooms
   const inside = ROOMS.some((r) => x >= r.x0 + 6 && x <= r.x0 + r.w - 6);
   if (!inside && !(door && LINKS.some((l) => (x > l.end - 6 && x <= l.end) || (x >= l.next && x < l.next + 6)))) return false;
@@ -250,6 +390,7 @@ const GADGETS = [
 ];
 const USE_REACH = 28;
 GADGETS.push({ use: "leaderboard", at: { x: GAME_X + 259, y: 46 }, box: { x0: GAME_X + 242, y0: 6, x1: GAME_X + 276, y1: 28 } });
+for (const c of SOLO_CABINETS) GADGETS.push({ use: c.use, at: { x: c.x + 8, y: 46 }, box: { x0: c.x, y0: 15, x1: c.x + 16, y1: 40 } });
 for (const t of GAME_TABLES) GADGETS.push({ use: t.game, at: { x: t.x + 16, y: t.y + 26 }, box: { x0: t.x, y0: t.y, x1: t.x + 32, y1: t.y + 19 } });
 const SEATED_Z = 6; // sitters draw just above their chair, still under a desk in front of it
 const dist = (a: { x: number; y: number }, b: { x: number; y: number }) => Math.hypot(a.x - b.x, a.y - b.y);
@@ -490,13 +631,13 @@ function Wardrobe({ who, onSave, onClose }: { who: Who; onSave: (look: { char: s
           </label>
         </div>
       </div>
-      {(["shirt", "pants", "shoes"] as const).map((part) => (
+      {(["hair", "skin", "shirt", "pants", "shoes"] as const).map((part) => (
         <div key={part} role="radiogroup" aria-label={part === "shoes" ? "Boots" : part}>
           <div className="mb-1 text-xs font-medium text-cream/70 capitalize">{part === "shoes" ? "Boots" : part}</div>
           <div className="flex flex-wrap gap-1.5">
-            {Object.entries(COLORS).map(([name, hex]) => (
+            {Object.entries(part === "hair" ? HAIR : part === "skin" ? SKIN : COLORS).map(([name, hex]) => (
               <label key={name} title={name} className="cursor-pointer rounded-full outline-offset-1 has-checked:outline-2 has-checked:outline-cream has-focus-visible:outline-2">
-                <input type="radio" name={part} checked={outfit[part] === name} onChange={() => setOutfit({ ...outfit, [part]: name })} className="sr-only" aria-label={`${part} ${name}`} />
+                <input type="radio" name={part} checked={(outfit[part] ?? "original") === name} onChange={() => setOutfit({ ...outfit, [part]: name })} className="sr-only" aria-label={`${part} ${name}`} />
                 <span
                   className="block size-6 rounded-full border-[1.5px] border-line"
                   style={{ background: hex || "repeating-linear-gradient(45deg, #555 0 3px, #888 3px 6px)" }}
@@ -562,6 +703,7 @@ export function Office({
   onGame,
   voice,
   toolbar,
+  nowPlaying,
 }: {
   me: string;
   people: Who[];
@@ -579,6 +721,8 @@ export function Office({
   voice?: { on: string[]; talking: Set<string> };
   /** extra buttons for the top-right toolbar (the voice control) */
   toolbar?: ReactNode;
+  /** YouTube id the radio is playing: shown on the lounge's big screen */
+  nowPlaying?: string;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const bg = useRef<HTMLCanvasElement>(null);
@@ -586,7 +730,9 @@ export function Office({
   const [dressing, setDressing] = useState(false);
   const redeemBox = useRef<HTMLDialogElement>(null);
   const [redeeming, setRedeeming] = useState(false);
-  const [scale, setScale] = useState(2);
+  const [view, setView] = useState({ w: 0, h: 0 }); // the panel the office is drawn in, in screen px
+  const [touch, setTouch] = useState(false);
+  useEffect(() => setTouch(matchMedia("(pointer: coarse)").matches), []);
   const [mine, setMine] = useState<Pos>(() => (pos[me] && (pos[me].sit || free(pos[me].x, pos[me].y)) ? pos[me] : SPAWN));
   const keys = useRef(new Set<string>());
   const target = useRef<{ x: number; y: number } | null>(null);
@@ -612,6 +758,13 @@ export function Office({
   gadgetFns.current = (use: string) => (use === "arcade" ? onArcade() : use === "radio" ? onRadio() : onGame(use));
   const self = people.find((u) => u.id === me);
   const room = roomOf(mine.x);
+  const pad = view.w < 640 ? 0 : 24;
+  const fit = Math.min((view.w - pad) / room.w, (view.h - pad) / H);
+  // big screens: fit the room; small ones: at least 2x, as tall as the panel allows (up to 3x), and pan sideways
+  const scale = !view.w ? 2 : fit >= 2 ? Math.floor(fit * 2) / 2 : Math.min(3, Math.max(2, Math.floor((view.h / H) * 2) / 2));
+  const vw = Math.min(room.w * scale, view.w - pad), vh = Math.min(H * scale, view.h - pad); // visible window, screen px
+  const clamp = (v: number, hi: number) => Math.max(0, Math.min(hi, v));
+  const cam = { x: clamp(mine.x - room.x0 - vw / scale / 2, room.w - vw / scale), y: clamp(mine.y - vh / scale / 2, H - vh / scale) };
 
   // Punch / hit flashes, worked out from the punch counts and health in each poll.
   const [punching, setPunching] = useState<Set<string>>(new Set());
@@ -659,27 +812,56 @@ export function Office({
     if (!dressing) wardrobe.current?.close();
   }, [dressing]);
 
-  // Static floor + wall, drawn once.
+  // Static floor + wall per room, drawn once; the rooftop gets a night sky and a skyline instead of a wall.
   useEffect(() => {
     const img = new Image();
     img.src = "/office/room.png";
     img.onload = () => {
       const c = bg.current?.getContext("2d");
       if (!c) return;
-      for (let ty = 0; ty < H / T; ty++)
-        for (let tx = 0; tx < WORLD / T; tx++) {
-          const wall = ty < WALL / T;
-          const sx = wall ? (tx % 3) * T : 176 + (tx % 3) * T; // wood wall / plain grey floor
-          const sy = wall ? 208 + ty * T : 176 + (ty % 2) * T;
-          c.drawImage(img, sx, sy, T, T, tx * T, ty * T, T, T);
+      for (const r of ROOMS)
+        for (let ty = 0; ty < H / T; ty++)
+          for (let i = 0; i < r.w / T; i++) {
+            const wall = ty < WALL / T;
+            if (wall && r.sky) continue;
+            const [sx, sy] = wall ? r.wall : r.floor;
+            c.drawImage(img, sx + (i % 3) * T, sy + (wall ? ty : ty % 2) * T, T, T, r.x0 + i * T, ty * T, T, T);
+          }
+      for (const r of ROOMS.filter((r) => r.sky)) {
+        const g = c.createLinearGradient(0, 0, 0, WALL + 8);
+        g.addColorStop(0, "#141433");
+        g.addColorStop(1, "#3b2f63");
+        c.fillStyle = g;
+        c.fillRect(r.x0, 0, r.w, WALL + 8);
+        let seed = 7;
+        const rnd = () => ((seed = (seed * 9301 + 49297) % 233280) / 233280);
+        c.fillStyle = "#fff8";
+        for (let k = 0; k < 60; k++) c.fillRect(r.x0 + Math.floor(rnd() * r.w), Math.floor(rnd() * 22), 1, 1);
+        c.fillStyle = "#f4f1d0";
+        c.fillRect(r.x0 + 300, 5, 6, 6); // moon
+        // skyline: towers with lit windows
+        for (let x = 0; x < r.w; ) {
+          const bw = 10 + Math.floor(rnd() * 18), bh = 8 + Math.floor(rnd() * 22);
+          c.fillStyle = "#1d1a3a";
+          c.fillRect(r.x0 + x, WALL + 8 - bh, bw, bh);
+          c.fillStyle = "#f0c33c99";
+          for (let wy = WALL + 10 - bh; wy < WALL + 4; wy += 4) for (let wx = 2; wx < bw - 2; wx += 4) if (rnd() > 0.55) c.fillRect(r.x0 + x + wx, wy, 1, 2);
+          x += bw + 1;
         }
+        // parapet
+        c.fillStyle = "#6d6a86";
+        c.fillRect(r.x0, WALL + 6, r.w, 4);
+        c.fillStyle = "#4a4763";
+        c.fillRect(r.x0, WALL + 10, r.w, 1);
+      }
     };
   }, []);
 
-  // Fit the room to the panel; half-step scales keep pixels reasonably even.
+  // Track the panel size. The room is scaled to fit in half steps, but never below 2x: on small screens
+  // (phones) the room is bigger than the panel and the view follows you around instead.
   useEffect(() => {
     const el = box.current!;
-    const ro = new ResizeObserver(() => setScale(Math.max(1, Math.floor(Math.min(el.clientWidth / W, el.clientHeight / H) * 2) / 2)));
+    const ro = new ResizeObserver(() => setView({ w: el.clientWidth, h: el.clientHeight }));
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
@@ -823,8 +1005,8 @@ export function Office({
           else continue;
           break;
         }
-        if (downDoor(next.x) && next.y > H - 2) Object.assign(next, { x: GAME_X + 176, y: WALL + 16 });
-        else if (upDoor(next.x) && next.y < WALL + 6) Object.assign(next, { x: 176, y: H - 16 });
+        const through = (next.y > H - 2 && vdoor(next.x, "down")) || (next.y < WALL + 6 && vdoor(next.x, "up"));
+        if (through) Object.assign(next, through.to);
         if (roomOf(next.x).x0 !== roomOf(p.x).x0) target.current = pending.current = null;
         set({ ...next, moving });
       } else if (p.moving) {
@@ -856,13 +1038,13 @@ export function Office({
   }, [me]);
 
   return (
-    <div ref={box} className="relative grid min-h-0 min-w-0 flex-1 place-items-center overflow-hidden bg-ink p-3">
+    <div ref={box} className="relative grid min-h-0 min-w-0 flex-1 place-items-center overflow-hidden bg-ink">
       <div
-        className="relative shrink-0 cursor-pointer overflow-hidden rounded-sm border-[1.5px] border-line"
-        style={{ width: room.w * scale, height: H * scale }}
+        className="relative shrink-0 cursor-pointer overflow-hidden sm:rounded-sm sm:border-[1.5px] sm:border-line"
+        style={{ width: vw, height: vh }}
         onClick={(e) => {
           const r = e.currentTarget.getBoundingClientRect();
-          const at = { x: (e.clientX - r.left) / scale + room.x0, y: (e.clientY - r.top) / scale };
+          const at = { x: (e.clientX - r.left) / scale + room.x0 + cam.x, y: (e.clientY - r.top) / scale + cam.y };
           const gadget = GADGETS.find((g) => at.x >= g.box.x0 && at.x <= g.box.x1 && at.y >= g.box.y0 && at.y <= g.box.y1);
           if (gadget) {
             keys.current.clear();
@@ -882,12 +1064,34 @@ export function Office({
         role="application"
         aria-label="Office room. Arrow keys or WASD to walk, E to sit or use the arcade and radio, Q to dance, F or Space to punch in the boxing ring, slash to chat. Click to walk or click a chair to sit."
       >
-        <div className="pixel absolute top-0 left-0 origin-top-left" style={{ width: WORLD, height: H, transform: `scale(${scale}) translateX(${-room.x0}px)` }}>
+        <div className="pixel absolute top-0 left-0 origin-top-left" style={{ width: WORLD, height: H, transform: `scale(${scale}) translate(${-(room.x0 + cam.x)}px, ${-cam.y}px)` }}>
           <canvas ref={bg} width={WORLD} height={H} className="absolute inset-0" />
           <div className="absolute z-[1] font-mono text-[6px] font-bold text-ink/50" style={{ left: W - 30, top: DOOR.y0 - 8 }}>GYM →</div>
           <div className="absolute z-[1] font-mono text-[6px] font-bold text-ink/50" style={{ left: GYM_X + 4, top: DOOR.y0 - 8 }}>← OFFICE</div>
           <div className="absolute font-mono text-[6px] leading-none font-bold text-ink/60" style={{ left: 162, top: H - 12, zIndex: 3 }}>GAMES ↓</div>
-          {[...GAME_TABLES.map((t) => ({ x: t.x + 16, y: t.y + 20, name: GAMES[t.game].name })), { x: GAME_X + 230, y: 41, name: "Connect Four" }, { x: GAME_X + 100, y: 41, name: "Blocks" }].map((l) => (
+          {[
+            { x: 4, y: DOOR.y0 - 8, t: "← CAFÉ" },
+            { x: CAFE_X + W - 30, y: DOOR.y0 - 8, t: "OFFICE →" },
+            { x: CAFE_X + 4, y: DOOR.y0 - 8, t: "← LOUNGE" },
+            { x: LOUNGE_X + W - 26, y: DOOR.y0 - 8, t: "CAFÉ →" },
+            { x: GAME_X + GAMEW - 40, y: DOOR.y0 - 8, t: "MEETING →" },
+            { x: MEET_X + 4, y: DOOR.y0 - 8, t: "← GAMES" },
+            { x: 196, y: 33, t: "↑ ROOF" },
+            { x: ROOF_X + 160, y: H - 12, t: "OFFICE ↓" },
+          ].map((l) => (
+            <div key={l.t + l.x} className={`absolute z-[3] font-mono text-[6px] leading-none font-bold whitespace-nowrap ${l.x >= ROOF_X ? "text-cream/70" : "text-ink/50"}`} style={{ left: l.x, top: l.y }}>{l.t}</div>
+          ))}
+          {/* lounge cinema screen: the radio's current video thumbnail */}
+          <div className="absolute overflow-hidden rounded-[1px] border-2 border-[#1c1b2e] bg-[#0d0c18] shadow-[0_0_12px_rgba(139,124,246,.35)]" style={{ left: SCREEN.x, top: SCREEN.y, width: SCREEN.w, height: SCREEN.h, zIndex: 1 }}>
+            {nowPlaying ? (
+              // eslint-disable-next-line @next/next/no-img-element -- YouTube thumbnail, already loaded by the radio's player
+              <img src={`https://i.ytimg.com/vi/${nowPlaying}/mqdefault.jpg`} alt="" className="size-full object-cover opacity-90" />
+            ) : (
+              <div className="grid size-full place-items-center font-mono text-[7px] font-bold text-cream/60">BUNKER TV</div>
+            )}
+            <div className="absolute right-1 bottom-0.5 font-mono text-[4px] font-bold text-cream/70">{nowPlaying ? "♪ NOW PLAYING" : "turn the radio on"}</div>
+          </div>
+          {[...GAME_TABLES.map((t) => ({ x: t.x + 16, y: t.y + 20, name: GAMES[t.game].name })), { x: GAME_X + 230, y: 41, name: "Connect Four" }, { x: GAME_X + 100, y: 41, name: "Blocks" }, ...SOLO_CABINETS.map((c) => ({ x: c.x + 8, y: 41, name: c.name }))].map((l) => (
             // painted on the floor: above the floor and rugs, under furniture and people
             <div key={l.name} className="absolute -translate-x-1/2 rounded-sm bg-ink/10 px-0.5 font-mono text-[5px] leading-[7px] font-bold whitespace-nowrap text-ink/60" style={{ left: l.x, top: l.y + 3, zIndex: 2 }}>
               {l.name}
@@ -937,7 +1141,7 @@ export function Office({
         </div>
       </div>
 
-      <div className="absolute top-3 right-3 flex gap-2">
+      <div className="absolute top-3 right-3 flex flex-wrap justify-end gap-2">
         {toolbar}
         <button
           onClick={(ev) => {
@@ -962,8 +1166,35 @@ export function Office({
           In combat: you can&apos;t leave the ring yet
         </p>
       )}
-      <p className="pointer-events-none absolute bottom-2 left-1/2 -translate-x-1/2 font-mono text-[11px] text-cream/45">
-        arrows / WASD walk · E sit or use (arcade, radio) · Q dance · F or Space to punch in the ring · / chat
+      {touch && (
+        // phones / tablets: a d-pad (holds the arrow keys) and the E / punch / dance buttons
+        <>
+          <div className="absolute bottom-4 left-4 grid grid-cols-3 gap-1 select-none" aria-label="Walk">
+            {([["", ""], ["arrowup", "▲"], ["", ""], ["arrowleft", "◀"], ["", ""], ["arrowright", "▶"], ["", ""], ["arrowdown", "▼"], ["", ""]] as const).map(([k, l], i) =>
+              k ? (
+                <button
+                  key={i}
+                  aria-label={k.slice(5)}
+                  onPointerDown={(e) => (e.preventDefault(), (target.current = pending.current = null), keys.current.add(k))}
+                  onPointerUp={() => keys.current.delete(k)}
+                  onPointerLeave={() => keys.current.delete(k)}
+                  onPointerCancel={() => keys.current.delete(k)}
+                  onContextMenu={(e) => e.preventDefault()}
+                  className="grid size-12 touch-none place-items-center rounded-xl border-[1.5px] border-line bg-panel/80 text-cream/80 active:bg-cream active:text-ink"
+                >
+                  {l}
+                </button>
+              ) : <span key={i} />,
+            )}
+          </div>
+          <div className="absolute right-4 bottom-4 flex flex-col items-end gap-2 select-none">
+            <button onClick={() => (sitNow.current = "toggle")} className="size-14 rounded-full bg-cream text-sm font-bold text-ink shadow-lg active:scale-95">Use</button>
+            {inRing(mine) && <button onClick={() => (punchNow.current = true)} aria-label="Punch" className="size-12 rounded-full border-[1.5px] border-line bg-panel/80 text-xl active:scale-95">👊</button>}
+          </div>
+        </>
+      )}
+      <p className="pointer-events-none absolute bottom-2 left-1/2 hidden -translate-x-1/2 font-mono text-[11px] whitespace-nowrap text-cream/45 lg:block">
+        arrows / WASD walk · E sit or use (arcade, radio, TV) · Q dance · F or Space to punch in the ring · / chat
       </p>
 
       <dialog

@@ -6,7 +6,7 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "test": "node --experimental-strip-types lib/db.test.ts && node --experimental-strip-types lib/games.test.ts && node --experimental-strip-types lib/blocks.test.ts"
+    "test": "node --experimental-strip-types lib/db.test.ts && node --experimental-strip-types lib/games.test.ts && node --experimental-strip-types lib/blocks.test.ts && node --experimental-strip-types lib/merge.test.ts && node --experimental-strip-types lib/snake.test.ts && node --experimental-strip-types lib/mines.test.ts && node --experimental-strip-types lib/memory.test.ts"
   },
   "dependencies": {
     "chess.js": "^1.4.0",

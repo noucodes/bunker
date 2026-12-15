@@ -2,7 +2,7 @@
 
 // Builds a character sprite sheet wearing an outfit: recolours shirt/pants/shoes using the masks from
 // scripts/make_masks.py, then draws a hat on every frame (found by locating the top of the head).
-import { COLORS, type Outfit } from "@/lib/outfits";
+import { COLORS, HAIR, SKIN, type Outfit } from "@/lib/outfits";
 
 // Hats: 16 columns wide, drawn centred on the head; bottom row overlaps the hair by OVERLAP px.
 // side = facing right (mirrored for left); front is also used from behind.
@@ -51,7 +51,7 @@ const rgb = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 
 
 /** Sprite-sheet URL for a character in an outfit. Cached per combination. */
 export function outfitSheet(char: string, kind: Kind, o: Outfit): Promise<string> {
-  const key = `${char}|${kind}|${o.hat}|${o.shirt}|${o.pants}|${o.shoes}`;
+  const key = `${char}|${kind}|${o.hat}|${o.shirt}|${o.pants}|${o.shoes}|${o.hair}|${o.skin}`;
   if (!cache.has(key)) cache.set(key, build(char, kind, o).catch(() => `/office/${char}_${kind}.png`));
   return cache.get(key)!;
 }
@@ -70,8 +70,8 @@ async function build(char: string, kind: Kind, o: Outfit) {
   const img = ctx.getImageData(0, 0, c.width, c.height);
   const px = img.data;
 
-  // 1. recolour clothes: region in R, shade in G (x128)
-  const target = [null, COLORS[o.shirt], COLORS[o.pants], COLORS[o.shoes]].map((h) => (h ? rgb(h) : null));
+  // 1. recolour clothes, hair and skin: region in R, shade in G (x128)
+  const target = [null, COLORS[o.shirt], COLORS[o.pants], COLORS[o.shoes], HAIR[o.hair ?? ""], SKIN[o.skin ?? ""]].map((h) => (h ? rgb(h) : null));
   for (let i = 0; i < px.length; i += 4) {
     const t = m[i + 3] ? target[m[i]] : null;
     if (!t) continue;
